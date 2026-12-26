@@ -81,7 +81,7 @@ public final class AssetBrowserTopComponent extends TopComponent {
         assetBrowser1 = new com.jme3.gde.assetbrowser.AssetBrowser();
 
         setLayout(new java.awt.BorderLayout());
-        add(assetBrowser1, java.awt.BorderLayout.SOUTH);
+        add(assetBrowser1, java.awt.BorderLayout.CENTER);
     }// </editor-fold>//GEN-END:initComponents
 
     // Variables declaration - do not modify//GEN-BEGIN:variables

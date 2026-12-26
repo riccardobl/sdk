@@ -88,7 +88,6 @@ public class PreviewHelper {
         if (icon != null) {
             return icon;
         }
-        System.out.println("creating preview ");
         Texture texture = assetManager.loadTexture(asset);
         Image image = texture.getImage();
 
@@ -96,8 +95,8 @@ public class PreviewHelper {
 
         BufferedImage scaled = scaleDown(buff, 150, 150);
         BufferedImage noAlpha = convertImage(scaled);
-        savePreview(assetManager, asset.split("\\.")[0], noAlpha);
-        return new ImageIcon(noAlpha);
+        savePreview(assetManager, asset, noAlpha);
+        return new ImageIcon(size == PREVIEW_SIZE ? noAlpha : scaleDown(noAlpha, size, size));
     }
 
     public Icon getSoundPreview(String asset, int size) {
@@ -119,7 +118,7 @@ public class PreviewHelper {
         Box boxMesh = new Box(1.75f, 1.75f, 1.75f);
         Geometry box = new Geometry("previewBox", boxMesh);
         box.setMaterial(mat);
-        PreviewListener listener = new PreviewListener(assetManager, mat.getAssetName().split("\\.")[0], widget);
+        PreviewListener listener = new PreviewListener(assetManager, asset, widget, size);
         SceneApplication.getApplication().addSceneListener(listener);
         SceneApplication.getApplication().enqueue(() -> {
             SceneApplication.getApplication().getRenderManager().preloadScene(box);
@@ -134,14 +133,25 @@ public class PreviewHelper {
         return IconList.asset;
     }
 
+    void invalidate(String asset) {
+        try {
+            Files.deleteIfExists(loadPreviewFile(assetManager, asset).toPath());
+        } catch (IOException ex) {
+            Exceptions.printStackTrace(ex);
+        }
+        assetManager.deleteFromCache(new com.jme3.asset.AssetKey<>(asset));
+        assetManager.deleteFromCache(new com.jme3.asset.ModelKey(asset));
+        assetManager.deleteFromCache(new com.jme3.asset.TextureKey(asset));
+    }
+
     private Icon tryGetPreview(String asset, int size) {
         final var assetPath = assetManager.getAbsoluteAssetPath(asset);
 
         final FileTime assetModificationTime = getAssetModificationTime(assetPath);
 
-        final File previewFile = loadPreviewFile(assetManager, asset.split("\\.")[0]);
+        final File previewFile = loadPreviewFile(assetManager, asset);
 
-        if (previewFile != null && assetModificationTime != null) {
+        if (previewFile.isFile() && assetModificationTime != null) {
             final Path previewPath = previewFile.toPath();
             if(previewPath == null) {
                 return null;
@@ -149,10 +159,9 @@ public class PreviewHelper {
             try {
                 final BasicFileAttributes previewAttributes = Files.readAttributes(
                         previewPath, BasicFileAttributes.class);
-                final FileTime previewCreationTime = previewAttributes.creationTime();
+                final FileTime previewCreationTime = previewAttributes.lastModifiedTime();
 
                 if (previewCreationTime.compareTo(assetModificationTime) > 0) {
-                    System.out.println("existing preview OK " + previewFile);
                     BufferedImage image = ImageIO.read(previewFile);
                     if (image != null) {
                         return new ImageIcon(size != PREVIEW_SIZE ? image.getScaledInstance(size, size, 0) : image);
@@ -179,7 +188,7 @@ public class PreviewHelper {
 
         recurseApplyDefaultMaterial(spatial, unshaded);
 
-        PreviewListener listener = new PreviewListener(assetManager, asset.split("\\.")[0], widget);
+        PreviewListener listener = new PreviewListener(assetManager, asset, widget, size);
         SceneApplication.getApplication().addSceneListener(listener);
         SceneApplication.getApplication().enqueue(() -> {
             SceneApplication.getApplication().getRenderManager().preloadScene(spatial);
@@ -229,7 +238,7 @@ public class PreviewHelper {
 
     private File loadPreviewFile(ProjectAssetManager assetManager, String id) {
         FileObject fileObject = assetManager.getProject().getProjectDirectory();
-        return new File(fileObject.getPath() + "/.assetBrowser/", id + ".jpg");
+        return new File(fileObject.getPath() + "/.assetBrowser/", id + ".png");
     }
 
     private void savePreview(ProjectAssetManager assetManager, String id, BufferedImage preview) {
@@ -237,11 +246,11 @@ public class PreviewHelper {
         String[] fileSections = id.split("/");
         String fileName = fileSections[fileSections.length - 1];
         File path = new File(fileObject.getPath() + "/.assetBrowser/" + id.substring(0, id.length() - fileName.length()));
-        File file = new File(path, fileName + ".jpg");
+        File file = new File(path, fileName + ".png");
         try {
             path.mkdirs();
             file.createNewFile();
-            ImageIO.write(preview, "jpg", file);
+            ImageIO.write(preview, "png", file);
         } catch (IOException ex) {
             Exceptions.printStackTrace(ex);
         }
@@ -266,8 +275,18 @@ public class PreviewHelper {
         final AssetPreviewWidget widget;
         final ProjectAssetManager assetManager;
         private final String assetName;
+        private final int size;
+        private final javax.swing.Timer timeout = new javax.swing.Timer(30000, event -> release());
 
-        public PreviewListener(ProjectAssetManager assetManager, String assetName, AssetPreviewWidget widget) {
+        private void release() {
+            timeout.stop();
+            SceneApplication.getApplication().removeSceneListener(this);
+        }
+
+        public PreviewListener(ProjectAssetManager assetManager, String assetName, AssetPreviewWidget widget, int size) {
+            this.size = size;
+            timeout.setRepeats(false);
+            timeout.start();
             this.widget = widget;
             this.assetManager = assetManager;
             this.assetName = assetName;
@@ -284,9 +303,10 @@ public class PreviewHelper {
         @Override
         public void previewCreated(PreviewRequest request) {
             if (request.getRequester() == this) {
+                release();
                 final var image = convertImage(request.getImage());
                 java.awt.EventQueue.invokeLater(() -> {
-                    widget.setPreviewImage(new ImageIcon(image));
+                    widget.setPreviewImage(new ImageIcon(size == PREVIEW_SIZE ? image : scaleDown(image, size, size)));
                     savePreview(assetManager, assetName, image);
                     widget.revalidate();
                 });

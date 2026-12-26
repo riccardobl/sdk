@@ -67,7 +67,8 @@ public final class AssetPreviewWidgetMouseListener extends MouseAdapter {
 
     @Override
     public void mousePressed(final java.awt.event.MouseEvent evt) {
-        pressed = true;
+        pressed = javax.swing.SwingUtilities.isLeftMouseButton(evt);
+        moved = false;
 
     }
 
@@ -83,7 +84,7 @@ public final class AssetPreviewWidgetMouseListener extends MouseAdapter {
 
     @Override
     public void mouseDragged(final java.awt.event.MouseEvent evt) {
-        if (pressed) {
+        if (pressed && !moved) {
             moved = true;
             TransferHandler handler = previewWidget.getTransferHandler();
             if (handler != null) {

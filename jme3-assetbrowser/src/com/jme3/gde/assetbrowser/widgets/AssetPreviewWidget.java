@@ -50,6 +50,7 @@ import javax.swing.Icon;
  */
 public class AssetPreviewWidget extends javax.swing.JPanel implements SceneListener, AssetNameHolder, ActionListener {
 
+    private String assetPath;
     private boolean editable;
     private PreviewInteractionListener listener;
 
@@ -74,17 +75,35 @@ public class AssetPreviewWidget extends javax.swing.JPanel implements SceneListe
         setComponentPopupMenu(new AssetPreviewPopupMenu(this));
     }
 
+    private Runnable request;
+
+    public void onFirstDisplay(Runnable request) {
+        this.request = request;
+    }
+
+    @Override protected void paintComponent(java.awt.Graphics graphics) {
+        super.paintComponent(graphics);
+        if (request != null) {
+            java.awt.EventQueue.invokeLater(request);
+            request = null;
+        }
+    }
+
     public void setPreviewImage(Icon icon) {
         assetPreviewLabel.setIcon(icon);
     }
 
     public void setPreviewName(String name) {
-        assetNameLabel.setText(name);
+        assetPath = name;
+        assetNameLabel.setText(name.substring(name.lastIndexOf('/') + 1));
+        assetNameLabel.getAccessibleContext().setAccessibleName(name);
+        assetNameLabel.setHorizontalAlignment(javax.swing.SwingConstants.CENTER);
+        assetPreviewLabel.setHorizontalAlignment(javax.swing.SwingConstants.CENTER);
         setToolTipText(name);
     }
 
     public String getPreviewName() {
-        return assetNameLabel.getText();
+        return assetPath;
     }
 
     /**
@@ -151,7 +170,7 @@ public class AssetPreviewWidget extends javax.swing.JPanel implements SceneListe
 
     @Override
     public String getAssetName() {
-        return assetNameLabel.getText();
+        return assetPath;
     }
 
     public void setEditable(boolean editable) {

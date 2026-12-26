@@ -53,18 +53,12 @@ import java.awt.Dimension;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.event.ComponentEvent;
-import java.awt.event.ComponentListener;
 import java.awt.event.KeyEvent;
-import java.io.File;
 import java.io.IOException;
-import java.util.Arrays;
-import java.util.Collections;
 import java.util.List;
-import java.util.stream.Collectors;
 import javax.swing.JOptionPane;
 import org.openide.DialogDisplayer;
 import org.openide.NotifyDescriptor;
-import org.openide.filesystems.FileAttributeEvent;
 import org.openide.filesystems.FileChangeListener;
 import org.openide.filesystems.FileEvent;
 import org.openide.filesystems.FileObject;
@@ -91,7 +85,6 @@ public class AssetBrowser extends javax.swing.JPanel implements PreviewInteracti
     private PreviewHelper previewUtil;
     private String projectName;
 
-    private int lastGridColumns = 0;
     private int lastGridRows = 0;
     private String lastFilter = "";
 
@@ -100,95 +93,158 @@ public class AssetBrowser extends javax.swing.JPanel implements PreviewInteracti
     private int imageSize = Constants.imageSize;
     private int oldSliderValue = 2;
 
-    private boolean componentListenerAdded = false;
-    private ComponentListener resizeListener = new ComponentListener() {
-            @Override
-            public void componentResized(ComponentEvent e) {
-                setSize(getParent().getSize());
-                setPreferredSize(getParent().getSize());
-                getLayout().layoutContainer(AssetBrowser.this);
-                java.awt.EventQueue.invokeLater(() -> {
+    private record Entry(String type, String path) {}
+    private List<Entry> catalog = List.of();
+    private javax.swing.SwingWorker<List<Entry>, Void> scan;
+    private final javax.swing.Timer search = new javax.swing.Timer(160, event -> loadAssets(this.filterField.getText()));
+    private final javax.swing.Timer rescan = new javax.swing.Timer(250, event -> indexProject());
+    private FileObject watched;
+    private final FileChangeListener changes = new org.openide.filesystems.FileChangeAdapter() {
+        private void refresh() { java.awt.EventQueue.invokeLater(rescan::restart); }
+        @Override public void fileFolderCreated(FileEvent event) { refresh(); }
+        @Override public void fileDataCreated(FileEvent event) { refresh(); }
+        @Override public void fileChanged(FileEvent event) { refresh(); }
+        @Override public void fileDeleted(FileEvent event) { refresh(); }
+        @Override public void fileRenamed(FileRenameEvent event) { refresh(); }
+    };
 
-                    loadAssets(lastFilter);
-
-                });
-            }
-
-            @Override
-            public void componentMoved(ComponentEvent e) {
-//                setSize(new Dimension(0,0));
-            }
-
-            @Override
-            public void componentShown(ComponentEvent e) {
-            }
-
-            @Override
-            public void componentHidden(ComponentEvent e) {
-            }
-        };
-
-    /**
-     * Creates new form AssetBrowser
-     */
     public AssetBrowser() {
-
         initComponents();
-        
-        addComponentListener(resizeListener);
+        setBorder(javax.swing.BorderFactory.createEmptyBorder(6, 8, 6, 8));
+        projectLabel.setBorder(javax.swing.BorderFactory.createEmptyBorder(0, 0, 6, 0));
+        search.setRepeats(false);
+        rescan.setRepeats(false);
+        filterField.putClientProperty("JTextField.placeholderText", "Search assets   type:model   ext:glb");
+        filterField.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
+            @Override public void insertUpdate(javax.swing.event.DocumentEvent e) { search.restart(); }
+            @Override public void removeUpdate(javax.swing.event.DocumentEvent e) { search.restart(); }
+            @Override public void changedUpdate(javax.swing.event.DocumentEvent e) { search.restart(); }
+        });
+        clearFilterButton.addActionListener(event -> filterField.setText(""));
+        getInputMap(WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(javax.swing.KeyStroke.getKeyStroke(
+                KeyEvent.VK_F, java.awt.Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx()), "findAsset");
+        getActionMap().put("findAsset", new javax.swing.AbstractAction() {
+            @Override public void actionPerformed(java.awt.event.ActionEvent event) {
+                filterField.requestFocusInWindow();
+                filterField.selectAll();
+            }
+        });
+        jScrollPane1.getViewport().addComponentListener(new java.awt.event.ComponentAdapter() {
+            @Override public void componentResized(ComponentEvent event) {
+                loadAssets(filterField.getText());
+            }
+        });
     }
 
-    /**
-     * Will recalculate grid, and remove all previews and regenerate if rows or
-     * columns or filter has changed
-     *
-     * @param filter only show previews containing filter
-     */
+    @Override public void removeNotify() {
+        stopWatching();
+        super.removeNotify();
+    }
+
+    @Override public void addNotify() {
+        super.addNotify();
+        if (assetManager != null && watched == null) {
+            watchProject();
+        }
+    }
+
+    private void stopWatching() {
+        search.stop();
+        rescan.stop();
+        if (scan != null) {
+            scan.cancel(false);
+            scan = null;
+        }
+        if (watched != null) {
+            watched.removeRecursiveListener(changes);
+            watched = null;
+        }
+    }
+
+    private void watchProject() {
+        watched = assetManager.getAssetFolder();
+        if (watched != null) {
+            watched.addRecursiveListener(changes);
+        }
+        indexProject();
+    }
+
+    private void indexProject() {
+        if (scan != null) {
+            scan.cancel(false);
+        }
+        var manager = assetManager;
+        scan = new javax.swing.SwingWorker<>() {
+            private final java.util.ArrayList<Entry> entries = new java.util.ArrayList<>();
+
+            private void include(String type, String[] paths) {
+                for (String path : paths) {
+                    entries.add(new Entry(type, path));
+                }
+            }
+
+            @Override protected List<Entry> doInBackground() {
+                include(TEXTURES, manager.getTextures());
+                include(MATERIALS, manager.getMaterials());
+                include(MODELS, manager.getModels());
+                for (String suffix : List.of("glb", "gltf", "obj")) {
+                    include(MODELS, manager.getAssetsWithSuffix(suffix, false));
+                }
+                include(SOUNDS, manager.getSounds());
+                include(MAT_DEFS, manager.getMatDefs());
+                return List.copyOf(entries);
+            }
+
+            @Override protected void done() {
+                if (scan != this || isCancelled()) {
+                    return;
+                }
+                try {
+                    catalog = get();
+                    lastGridRows = -1;
+                    loadAssets(filterField.getText());
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                } catch (java.util.concurrent.ExecutionException ex) {
+                    Exceptions.printStackTrace(ex.getCause());
+                }
+            }
+        };
+        scan.execute();
+    }
+
     private void loadAssets(String filter) {
         if (assetManager == null) {
             return;
         }
-
-        // this is required to make the panel resize
-        if (!componentListenerAdded && getParent() != null) {
-            getParent().addComponentListener(resizeListener);
-            componentListenerAdded = true;
-            removeComponentListener(resizeListener);
+        int rows = Math.max(1, jScrollPane1.getViewport().getExtentSize().height / sizeY);
+        if (rows == lastGridRows && lastFilter.equals(filter)) {
+            return;
         }
-        Dimension size = previewsPanel.getSize();
-
-        int rows = Math.min(size.height, getHeight() - 30) / sizeY;
-        
-        final var textures = Arrays.stream(assetManager.getTextures()).filter(s -> filter.isEmpty() || s.toLowerCase().contains(filter)).collect(Collectors.toList());
-        final var materials = Arrays.stream(assetManager.getMaterials()).filter(s -> filter.isEmpty() || s.toLowerCase().contains(filter)).collect(Collectors.toList());
-        final var models = Arrays.stream(assetManager.getModels()).filter(s -> filter.isEmpty() || s.toLowerCase().contains(filter)).collect(Collectors.toList());
-        final var sounds = Arrays.stream(assetManager.getSounds()).filter(s -> filter.isEmpty() || s.toLowerCase().contains(filter)).collect(Collectors.toList());
-        final var matdefs = Arrays.stream(assetManager.getMatDefs()).filter(s -> filter.isEmpty() || s.toLowerCase().contains(filter)).collect(Collectors.toList());
-        int numAssets = textures.size() + materials.size() + models.size() + sounds.size() + matdefs.size();
-        int columns = Math.max(numAssets / rows, 1);
-
-        Dimension newSize = new Dimension(columns * sizeX, rows * sizeY);
-        if (columns != lastGridColumns || rows != lastGridRows || !lastFilter.equals(filter)) {
-            GridBagConstraints constraints = new GridBagConstraints();
-            previewsPanel.setLayout(new GridBagLayout());
-            constraints.fill = GridBagConstraints.BOTH;
-            constraints.gridx = sizeX;
-            constraints.gridy = sizeY;
-            previewsPanel.removeAll();
-            previewsPanel.setSize(newSize);
-            previewsPanel.setPreferredSize(newSize);
-
-            previewsPanel.setLayout(new GridBagLayout());
-
-            int index = addAssets(textures, TEXTURES, constraints, columns, rows, 0);
-            index = addAssets(materials, MATERIALS, constraints, columns, rows, index);
-            index = addAssets(models, MODELS, constraints, columns, rows, index);
-            index = addAssets(sounds, SOUNDS, constraints, columns, rows, index);
-            index = addAssets(matdefs, MAT_DEFS, constraints, columns, rows, index);
-            lastGridColumns = columns;
-            lastGridRows = rows;
-            lastFilter = filter;
+        var query = new AssetQuery(filter);
+        var matches = catalog.stream().filter(entry -> query.matches(entry.type(), entry.path())).toList();
+        int columns = AssetQuery.columns(matches.size(), rows);
+        if (!lastFilter.equals(filter)) {
+            jScrollPane1.getViewport().setViewPosition(new java.awt.Point());
         }
+        lastGridRows = rows;
+        lastFilter = filter;
+        previewsPanel.removeAll();
+        previewsPanel.setPreferredSize(new Dimension(columns * sizeX, rows * sizeY));
+        previewsPanel.setLayout(new GridBagLayout());
+        var constraints = new GridBagConstraints();
+        constraints.fill = GridBagConstraints.BOTH;
+        int index = 0;
+        for (String type : List.of(TEXTURES, MATERIALS, MODELS, SOUNDS, MAT_DEFS)) {
+            var items = matches.stream().filter(e -> e.type().equals(type)).map(Entry::path).sorted().toList();
+            index = addAssets(items, type, constraints, columns, rows, index);
+        }
+        if (matches.isEmpty() && !filter.isBlank()) {
+            previewsPanel.add(new javax.swing.JLabel("No matching assets"));
+        }
+        projectLabel.setText(projectName + "  (" + matches.size() + ")");
+        previewsPanel.revalidate();
+        previewsPanel.repaint();
     }
 
     /**
@@ -203,28 +259,21 @@ public class AssetBrowser extends javax.swing.JPanel implements PreviewInteracti
      * @return
      */
     private int addAssets(List<String> items, String type, GridBagConstraints constraints, int columns, int rows, int startIndex) {
-        Collections.sort(items);
         int index = startIndex;
         for (String item : items) {
-            AssetPreviewWidget preview = null;
-
             constraints.gridx = index % columns;
-            constraints.gridy = (int) (((float) index-1) / (columns));
-            if (type.startsWith(TEXTURES)) {
-                preview = new TexturePreview(this, previewUtil.getOrCreateTexturePreview(item, imageSize));
-            } else if (type.startsWith(MATERIALS)) {
-                preview = new MaterialPreview(this);
-                preview.setPreviewImage(previewUtil.getOrCreateMaterialPreview(item, preview, imageSize));
-            } else if (type.startsWith(MODELS)) {
-                preview = new ModelPreview(this);
-                preview.setPreviewImage(previewUtil.getOrCreateModelPreview(item, preview, imageSize));
-            } else if (type.startsWith(SOUNDS)) {
-                preview = new SoundPreview(this, previewUtil.getSoundPreview(item, imageSize));
-            } else if (type.startsWith(MAT_DEFS)) {
-                preview = new MatDefPreview(this, previewUtil.getDefaultIcon(item, imageSize));
-            }
-            if (preview == null) {
-                continue;
+            constraints.gridy = index / columns;
+            var fallback = previewUtil.getDefaultIcon(item, imageSize);
+            AssetPreviewWidget preview = switch (type) {
+                case TEXTURES -> new TexturePreview(this, fallback);
+                case MATERIALS -> new MaterialPreview(this);
+                case MODELS -> new ModelPreview(this);
+                case SOUNDS -> new SoundPreview(this, previewUtil.getSoundPreview(item, imageSize));
+                default -> new MatDefPreview(this, fallback);
+            };
+            if (preview instanceof ModelPreview || preview instanceof MaterialPreview || preview instanceof TexturePreview) {
+                preview.setPreviewImage(fallback);
+                preview.onFirstDisplay(() -> showPreview(preview));
             }
             preview.setMinimumSize(new Dimension(sizeX, sizeY));
             preview.setPreferredSize(new Dimension(sizeX, sizeY));
@@ -238,23 +287,23 @@ public class AssetBrowser extends javax.swing.JPanel implements PreviewInteracti
         return index;
     }
 
-    /**
-     * Creates the base folder for previews in the project directory
-     *
-     * @param assetManager
-     */
-    private void createAssetBrowserFolder(ProjectAssetManager assetManager) {
-        final FileObject fileObject = assetManager.getProject().getProjectDirectory();
-        
-        final String path = assetManager.isGradleProject() ? 
-            fileObject.getParent().getPath() : fileObject.getPath();
-     
-        final File file = new File(path, ".assetBrowser/");
-        if (!file.exists()) {
-            file.mkdirs();
+    private void showPreview(AssetPreviewWidget widget) {
+        if (widget.getParent() != previewsPanel) {
+            return;
+        }
+        String asset = widget.getPreviewName();
+        try {
+            if (widget instanceof TexturePreview) {
+                widget.setPreviewImage(previewUtil.getOrCreateTexturePreview(asset, imageSize));
+            } else if (widget instanceof MaterialPreview) {
+                widget.setPreviewImage(previewUtil.getOrCreateMaterialPreview(asset, widget, imageSize));
+            } else if (widget instanceof ModelPreview) {
+                widget.setPreviewImage(previewUtil.getOrCreateModelPreview(asset, widget, imageSize));
+            }
+        } catch (RuntimeException unavailable) {
+            widget.setToolTipText(asset + " — " + unavailable.getMessage());
         }
     }
-    
 
     /**
      * This method is called from within the constructor to initialize the form.
@@ -365,55 +414,34 @@ public class AssetBrowser extends javax.swing.JPanel implements PreviewInteracti
      * @param evt
      */
     private void projectLabelMouseClicked(java.awt.event.MouseEvent evt) {//GEN-FIRST:event_projectLabelMouseClicked
-        assetManager = ProjectSelection.getProjectAssetManager("Select project");
+        var selected = ProjectSelection.getProjectAssetManager("Select project");
+        if (selected == null) {
+            return;
+        }
+        showProject(selected);
+    }//GEN-LAST:event_projectLabelMouseClicked
+
+    void showProject(ProjectAssetManager selected) {
+        stopWatching();
+        assetManager = selected;
         projectName = assetManager.getProject().getProjectDirectory().getName();
         projectLabel.setText(projectName);
         previewUtil = new PreviewHelper(assetManager);
-        createAssetBrowserFolder(assetManager);
-        // Check which assets was added/deleted/renamed/changed? Nah, just load
-        // everything!
-        assetManager.getAssetFolder().addRecursiveListener(new FileChangeListener() {
-            @Override
-            public void fileFolderCreated(FileEvent fe) {
-                loadAssets(lastFilter);
-            }
-
-            @Override
-            public void fileDataCreated(FileEvent fe) {
-                loadAssets(lastFilter);
-            }
-
-            @Override
-            public void fileChanged(FileEvent fe) {
-                loadAssets(lastFilter);
-            }
-
-            @Override
-            public void fileDeleted(FileEvent fe) {
-                loadAssets(lastFilter);
-            }
-
-            @Override
-            public void fileRenamed(FileRenameEvent fre) {
-                loadAssets(lastFilter);
-            }
-
-            @Override
-            public void fileAttributeChanged(FileAttributeEvent fae) {
-                loadAssets(lastFilter);
-            }
-        });
-        loadAssets("");
-    }//GEN-LAST:event_projectLabelMouseClicked
+        catalog = List.of();
+        previewsPanel.removeAll();
+        watchProject();
+    }
 
     private void filterFieldFocusLost(java.awt.event.FocusEvent evt) {//GEN-FIRST:event_filterFieldFocusLost
 
     }//GEN-LAST:event_filterFieldFocusLost
 
     private void filterFieldKeyPressed(java.awt.event.KeyEvent evt) {//GEN-FIRST:event_filterFieldKeyPressed
-        if (evt.getKeyCode() == KeyEvent.VK_TAB || evt.getKeyCode() == KeyEvent.VK_ENTER) {
+        if (evt.getKeyCode() == KeyEvent.VK_ESCAPE) {
+            filterField.setText("");
+        } else if (evt.getKeyCode() == KeyEvent.VK_TAB || evt.getKeyCode() == KeyEvent.VK_ENTER) {
             previewsPanel.requestFocusInWindow();
-            loadAssets(filterField.getText().toLowerCase());
+            loadAssets(filterField.getText());
         }
     }//GEN-LAST:event_filterFieldKeyPressed
 
@@ -440,25 +468,25 @@ public class AssetBrowser extends javax.swing.JPanel implements PreviewInteracti
                 imageSize = (int) (Constants.imageSize * 0.5f);
                 break;
             case 1:
-                sizeX = (int) (Constants.sizeY * 0.75f);
-                sizeY = (int) (Constants.sizeX * 0.75f);
+                sizeX = (int) (Constants.sizeX * 0.75f);
+                sizeY = (int) (Constants.sizeY * 0.75f);
                 imageSize = (int) (Constants.imageSize * 0.75f);
                 break;
             case 2:
-                sizeX = Constants.sizeY;
-                sizeY = Constants.sizeX;
+                sizeX = Constants.sizeX;
+                sizeY = Constants.sizeY;
                 imageSize = Constants.imageSize;
                 break;
         }
         if (value != oldSliderValue) {
-            loadAssets(lastFilter);
+            lastGridRows = -1;
+            loadAssets(filterField.getText());
             oldSliderValue = value;
         }
     }//GEN-LAST:event_sizeSliderStateChanged
 
     private void clearFilterButtonMouseClicked(java.awt.event.MouseEvent evt) {//GEN-FIRST:event_clearFilterButtonMouseClicked
         filterField.setText("");
-        lastFilter = "";
         loadAssets("");
     }//GEN-LAST:event_clearFilterButtonMouseClicked
 
@@ -499,14 +527,22 @@ public class AssetBrowser extends javax.swing.JPanel implements PreviewInteracti
 
         } else if (widget instanceof ModelPreview) {
             try {
-                BinaryModelDataObject model = (BinaryModelDataObject) DataObject.find(pf);
+                var data = DataObject.find(pf);
+                if (!(data instanceof BinaryModelDataObject model)) {
+                    var open = data.getLookup().lookup(org.openide.cookies.OpenCookie.class);
+                    if (open != null) {
+                        open.open();
+                    }
+                    return;
+                }
+                var manager = assetManager;
                 Runnable call = () -> {
-                    assetManager.clearCache();
+                    manager.deleteFromCache(new com.jme3.asset.ModelKey(widget.getPreviewName()));
                     final Spatial asset = model.loadAsset();
                     if (asset != null) {
                         java.awt.EventQueue.invokeLater(() -> {
                             SceneComposerTopComponent composer = SceneComposerTopComponent.findInstance();
-                            composer.openScene(asset, model, assetManager);
+                            composer.openScene(asset, model, manager);
                         });
                     } else {
                         NotifyDescriptor.Confirmation msg = new NotifyDescriptor.Confirmation(
@@ -528,7 +564,8 @@ public class AssetBrowser extends javax.swing.JPanel implements PreviewInteracti
 
     @Override
     public void refreshPreview(AssetPreviewWidget widget) {
-        // not yet implemented
+        previewUtil.invalidate(widget.getPreviewName());
+        showPreview(widget);
     }
 
     /**
@@ -536,6 +573,9 @@ public class AssetBrowser extends javax.swing.JPanel implements PreviewInteracti
      */
     @Override
     public void deleteAsset(AssetPreviewWidget widget) {
+        if (!widget.isEditable()) {
+            return;
+        }
         int result = JOptionPane.showConfirmDialog(null, "Delete asset? " + widget.getAssetName());
         if (result == JOptionPane.OK_OPTION) {
             FileObject pf = assetManager.getAssetFileObject(widget.getPreviewName());
