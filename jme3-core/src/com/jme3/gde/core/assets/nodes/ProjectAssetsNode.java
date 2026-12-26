@@ -36,6 +36,7 @@ import com.jme3.gde.core.assets.ProjectAssetManager;
 import com.jme3.gde.core.icons.IconList;
 import java.awt.Image;
 import org.netbeans.api.project.Project;
+import javax.swing.Action;
 import org.openide.loaders.DataObject;
 import org.openide.loaders.DataObjectNotFoundException;
 import org.openide.nodes.FilterNode;
@@ -63,6 +64,11 @@ public class ProjectAssetsNode extends FilterNode {
         enableDelegation(DELEGATE_GET_ACTIONS);
         enableDelegation(DELEGATE_GET_CONTEXT_ACTIONS);
         setDisplayName("Project Assets");
+    }
+
+    @Override
+    public Action[] getActions(boolean context) {
+        return NewAssetAction.forFolder(getLookup().lookup(DataObject.class), super.getActions(context));
     }
 
     public static Lookup createLookupProxy(ProjectAssetManager manager, Node node) {

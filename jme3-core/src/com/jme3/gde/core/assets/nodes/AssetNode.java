@@ -33,6 +33,7 @@ package com.jme3.gde.core.assets.nodes;
 
 import com.jme3.gde.core.assets.AssetDataObject;
 import com.jme3.gde.core.assets.ProjectAssetManager;
+import javax.swing.Action;
 import org.openide.loaders.DataObject;
 import org.openide.nodes.FilterNode;
 import org.openide.nodes.Node;
@@ -61,6 +62,11 @@ public class AssetNode extends FilterNode {
             return !obj.getPrimaryFile().isFolder();
         }
         return false;
+    }
+
+    @Override
+    public Action[] getActions(boolean context) {
+        return NewAssetAction.forFolder(getLookup().lookup(DataObject.class), super.getActions(context));
     }
 
     public static Lookup createLookupProxy(ProjectAssetManager manager, Node node) {
