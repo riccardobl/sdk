@@ -51,7 +51,7 @@ dependencies {
 
     implementation "org.jmonkeyengine:jme3-core:$jmeVer"
     implementation "org.jmonkeyengine:jme3-desktop:$jmeVer"
-    implementation "org.jmonkeyengine:jme3-lwjgl:$jmeVer"
+    implementation "org.jmonkeyengine:jme3-lwjgl3:$jmeVer"
     implementation "com.github.stephengold:Heart:${heartVersion}"
     implementation "com.github.stephengold:Minie:${minieVersion}"
     implementation project("assets")

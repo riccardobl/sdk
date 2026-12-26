@@ -63,7 +63,7 @@ public final class UpgradeProjectWizardAction implements ActionListener {
                                                 "${libs.jme3-networking.classpath}",
                                                 "${libs.jme3-jogg.classpath}",
                                                 "${libs.jme3-terrain.classpath}",
-                                                "${libs.jme3-lwjgl.classpath}", 
+                                                "${libs.jme3-lwjgl3.classpath}",
                                                 "${libs.jme3-bullet.classpath}",
                                                 "${libs.jme3-bullet-native.classpath}",
                                                 "${libs.jme3-niftygui.classpath}"});

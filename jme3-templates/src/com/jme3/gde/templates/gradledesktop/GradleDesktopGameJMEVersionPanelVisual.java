@@ -122,6 +122,8 @@ public class GradleDesktopGameJMEVersionPanelVisual extends JPanel {
     }
 
     private void additionalComponentConfiguration() {
+        lwjglComboBox.setEnabled(false);
+
         // Set the JME Version text pane to use system fonts so it displays
         // correctly on dark themes such as DarkMonkey
         jmeVersionDescriptionTextPane.putClientProperty(

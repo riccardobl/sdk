@@ -62,9 +62,7 @@ import org.openide.util.NbBundle;
 public enum LWJGLLibrary implements TemplateLibrary {
 
     LWJGL_3("LWJGL 3.x", NbBundle.getMessage(LWJGLLibrary.class,
-            "lwjgl.lwjgl3.description"), "jme3-lwjgl3"),
-    LWJGL_2("LWJGL 2.x", NbBundle.getMessage(LWJGLLibrary.class,
-            "lwjgl.lwjgl2.description"), "jme3-lwjgl");
+            "lwjgl.lwjgl3.description"), "jme3-lwjgl3");
 
     /**
      * The name of the LWJGL library. This will be displayed in the jComboBox in
