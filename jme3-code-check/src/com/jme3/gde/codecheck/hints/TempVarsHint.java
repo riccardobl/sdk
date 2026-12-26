@@ -1,23 +1,22 @@
 package com.jme3.gde.codecheck.hints;
 
 import com.sun.source.tree.BlockTree;
-import com.sun.source.tree.ExpressionStatementTree;
+import com.sun.source.tree.ClassTree;
+import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
-import com.sun.source.tree.StatementTree;
 import com.sun.source.tree.Tree;
-import com.sun.source.util.SourcePositions;
+import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
+import com.sun.source.util.TreePathScanner;
+import com.sun.source.util.Trees;
 import java.util.ArrayList;
-import java.util.Collection;
-import java.util.Collections;
-import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import javax.lang.model.element.Element;
 import org.netbeans.api.java.source.CompilationInfo;
-import org.netbeans.api.java.source.TreeMaker;
-import org.netbeans.api.java.source.WorkingCopy;
 import org.netbeans.spi.editor.hints.ErrorDescription;
 import org.netbeans.spi.editor.hints.Fix;
 import org.netbeans.spi.editor.hints.Severity;
@@ -34,146 +33,87 @@ import org.openide.util.NbBundle;
 @NbBundle.Messages({
     "TempVarsHint.display-name=TempVars might not be released",
     "TempVarsHint.id=TempVars release check",
-    "TempVarsHint.description=Checks for calls TempVars.get() and search for correspondinng release() call",
+    "TempVarsHint.description=Checks local TempVars acquisitions for a corresponding release() call.",
     "TempVarsHint.fix-text=Add a release() call at the end of the method",})
 public class TempVarsHint {
 
     @TriggerTreeKind(Tree.Kind.METHOD)
     public static List<ErrorDescription> hint(HintContext ctx) {
-        MethodTree mt = (MethodTree) ctx.getPath().getLeaf();
         CompilationInfo info = ctx.getInfo();
-
-        // Get the list of unreleased temp variables inside the method body
-        Collection<VarsPosition> vars = getUnreleasedTempVars(mt, info);
-        if (!vars.isEmpty()) {
-            List<ErrorDescription> list = new ArrayList<>(vars.size());
-
-            for (VarsPosition curVar : vars) {
-                Fix fix = new TempVarsHint.FixImpl(ctx.getInfo(), ctx.getPath(), curVar).toEditorFix();
-                list.add(ErrorDescriptionFactory.forSpan(
-                        ctx,
-                        curVar.start, curVar.end,
-                        Bundle.TempVarsHint_display_name(),
-                        fix));
+        var positions = info.getTrees().getSourcePositions();
+        var unit = info.getCompilationUnit();
+        var warnings = new ArrayList<ErrorDescription>();
+        for (VariableTree variable : unreleased(ctx.getPath(), info.getTrees())) {
+            int start = (int) positions.getStartPosition(unit, variable);
+            int end = (int) positions.getEndPosition(unit, variable);
+            if (start >= 0 && end >= start) {
+                // Appending a release outside the variable's block or after a return is invalid.
+                var body = ((MethodTree) ctx.getPath().getLeaf()).getBody();
+                Fix[] fixes = !body.getStatements().isEmpty() && body.getStatements().getLast() == variable
+                        ? new Fix[]{new FixImpl(info, ctx.getPath(), variable.getName().toString()).toEditorFix()}
+                        : new Fix[0];
+                warnings.add(ErrorDescriptionFactory.forSpan(ctx, start, end,
+                        Bundle.TempVarsHint_display_name(), fixes));
             }
-
-            return list;
         }
-
-        return null;
+        return warnings;
     }
 
-    private static List<VarsPosition> getUnreleasedTempVars(MethodTree mt, CompilationInfo info) {
-        if (mt.getBody() != null) {
-            List<VarsPosition> vars = null;
-            for (StatementTree t : mt.getBody().getStatements()) {
-
-                if (t.getKind().equals(Tree.Kind.VARIABLE)) {
-                    Element el = info.getTrees().getElement(info.getTrees().getPath(info.getCompilationUnit(), t));
-                    String realTypeName = el.asType().toString();
-
-                    // Check that the variable type is TempVars
-                    if ("com.jme3.util.TempVars".equals(realTypeName)) {
-
-                        SourcePositions sp = info.getTrees().getSourcePositions();
-                        int start = (int) sp.getStartPosition(info.getCompilationUnit(), t);
-                        int end = (int) sp.getEndPosition(info.getCompilationUnit(), t);
-                        String variableName = el.getSimpleName().toString();
-                        if (vars == null) {
-                            vars = new ArrayList<>();
-                        }
-                        vars.add(new VarsPosition(variableName, start, end));
-                        // System.err.println("TempVars.get() at " + start + " " + end+" for variable "+el.getSimpleName().toString());
-                    }
-
-                }
-                if (vars != null && !vars.isEmpty() && t.getKind().equals(Tree.Kind.EXPRESSION_STATEMENT)) {
-                    ExpressionStatementTree expressionStatementTree = (ExpressionStatementTree) t;
-                    if (expressionStatementTree.getExpression().getKind().equals(Tree.Kind.METHOD_INVOCATION)) {
-                        MethodInvocationTree methodInvocationTree = (MethodInvocationTree) expressionStatementTree.getExpression();
-
-                        // See that the method is called on a member
-                        if (methodInvocationTree.getMethodSelect().getKind().equals(Tree.Kind.MEMBER_SELECT)) {
-                            MemberSelectTree memberSelectTree = (MemberSelectTree) methodInvocationTree.getMethodSelect();
-                            Element el = info.getTrees().getElement(info.getTrees().getPath(info.getCompilationUnit(), methodInvocationTree));
-
-                            // Check that the method being called is "release"
-                            if ("release".equals(el.getSimpleName().toString())) {
-                                String variableName = memberSelectTree.getExpression().toString();
-                                for (Iterator<VarsPosition> it = vars.iterator(); it.hasNext();) {
-                                    VarsPosition curVar = it.next();
-                                    if (variableName.equals(curVar.varName)) {
-                                        //prepare selection for removing
-                                        it.remove();
-
-                                        //SourcePositions sp = info.getTrees().getSourcePositions();
-                                        //int start = (int) sp.getStartPosition(info.getCompilationUnit(), t);
-                                        //int end = (int) sp.getEndPosition(info.getCompilationUnit(), t);
-                                        //System.err.println(curVar.varName + ".release() at " + start + " " + end);
-                                        break;
-                                    }
-                                }
-                            }
-                        }
+    /** Match symbols, not names. This is a missing-call check, not a control-flow proof. */
+    static List<VariableTree> unreleased(TreePath method, Trees trees) {
+        Map<Element, VariableTree> acquired = new LinkedHashMap<>();
+        new TreePathScanner<Void, Void>() {
+            @Override public Void visitVariable(VariableTree variable, Void unused) {
+                if (variable.getInitializer() instanceof MethodInvocationTree call) {
+                    var value = trees.getElement(getCurrentPath());
+                    var factory = trees.getElement(new TreePath(getCurrentPath(), call));
+                    if (value != null && factory != null && factory.getSimpleName().contentEquals("get")
+                            && factory.getEnclosingElement().toString().equals("com.jme3.util.TempVars")) {
+                        acquired.put(value, variable);
                     }
                 }
+                return super.visitVariable(variable, unused);
             }
 
-            return (vars == null ? Collections.emptyList() : vars);
-        }
+            @Override public Void visitMethodInvocation(MethodInvocationTree call, Void unused) {
+                if (call.getMethodSelect() instanceof MemberSelectTree select
+                        && select.getIdentifier().contentEquals("release") && call.getArguments().isEmpty()) {
+                    var target = new TreePath(getCurrentPath(), select);
+                    acquired.remove(trees.getElement(new TreePath(target, select.getExpression())));
+                }
+                return super.visitMethodInvocation(call, unused);
+            }
 
-        return Collections.emptyList();
-    }
-
-    private static final class VarsPosition {
-
-        final String varName;
-        final int start;
-        final int end;
-
-        public VarsPosition(String varName, int start, int end) {
-            this.varName = varName;
-            this.end = end;
-            this.start = start;
-        }
-
-        @Override
-        public String toString() {
-            return varName;
-        }
-
+            @Override public Void visitClass(ClassTree tree, Void unused) { return null; }
+            @Override public Void visitLambdaExpression(LambdaExpressionTree tree, Void unused) { return null; }
+        }.scan(method, null);
+        return List.copyOf(acquired.values());
     }
 
     private static final class FixImpl extends JavaFix {
+        private final String name;
 
-        private final VarsPosition variable;
-
-        public FixImpl(CompilationInfo info, TreePath tp, VarsPosition variable) {
-            super(info, tp);
-            this.variable = variable;
+        FixImpl(CompilationInfo info, TreePath path, String name) {
+            super(info, path);
+            this.name = name;
         }
 
-        @Override
-        protected String getText() {
+        @Override protected String getText() {
             return Bundle.TempVarsHint_fix_text();
         }
 
-        @Override
-        protected void performRewrite(JavaFix.TransformationContext tc) throws Exception {
-            WorkingCopy wc = tc.getWorkingCopy();
-            TreePath tp = tc.getPath();
-            final BlockTree oldBody = ((MethodTree) tp.getLeaf()).getBody();
-            if (oldBody == null) {
+        @Override protected void performRewrite(JavaFix.TransformationContext tc) {
+            var wc = tc.getWorkingCopy();
+            BlockTree body = ((MethodTree) tc.getPath().getLeaf()).getBody();
+            if (body == null || body.getStatements().isEmpty()
+                    || !(body.getStatements().getLast() instanceof VariableTree variable)
+                    || !variable.getName().contentEquals(name)) {
                 return;
             }
-            TreeMaker make = wc.getTreeMaker();
-            List<? extends StatementTree> statements = oldBody.getStatements();
-            List<StatementTree> newStatements = new ArrayList<>(statements.size() + 1);
-            newStatements.addAll(statements);
-            newStatements.add(make.ExpressionStatement(make.MethodInvocation(Collections.emptyList(), make.MemberSelect(make.Identifier(variable.varName), "release"), Collections.emptyList())));
-
-            BlockTree newBlockTree = wc.getTreeMaker().Block(newStatements, oldBody.isStatic());
-            wc.rewrite(oldBody, newBlockTree);
+            var make = wc.getTreeMaker();
+            var release = make.MethodInvocation(List.of(),
+                    make.MemberSelect(make.Identifier(name), "release"), List.of());
+            wc.rewrite(body, make.addBlockStatement(body, make.ExpressionStatement(release)));
         }
     }
 }
