@@ -119,19 +119,19 @@ public class IconList {
     public static final ImageIcon perspMode =
             ImageUtilities.loadImageIcon("com/jme3/gde/core/icons/persp.png", false);
     public static final ImageIcon userMode =
-            ImageUtilities.loadImageIcon("com/jme3/gde/core/icons/user.png", false);
+            ImageUtilities.loadImageIcon(ICONS_PATH + "view-user.svg", false);
     public static final ImageIcon bottomView =
-            ImageUtilities.loadImageIcon("com/jme3/gde/core/icons/bottom.png", false);
+            ImageUtilities.loadImageIcon(ICONS_PATH + "view-bottom.svg", false);
     public static final ImageIcon backView =
-            ImageUtilities.loadImageIcon("com/jme3/gde/core/icons/back.png", false);
+            ImageUtilities.loadImageIcon(ICONS_PATH + "view-back.svg", false);
     public static final ImageIcon topView =
-            ImageUtilities.loadImageIcon("com/jme3/gde/core/icons/top.png", false);
+            ImageUtilities.loadImageIcon(ICONS_PATH + "view-top.svg", false);
     public static final ImageIcon leftView =
-            ImageUtilities.loadImageIcon("com/jme3/gde/core/icons/left.png", false);
+            ImageUtilities.loadImageIcon(ICONS_PATH + "view-left.svg", false);
     public static final ImageIcon rightView =
-            ImageUtilities.loadImageIcon("com/jme3/gde/core/icons/right.png", false);
+            ImageUtilities.loadImageIcon(ICONS_PATH + "view-right.svg", false);
     public static final ImageIcon frontView =
-            ImageUtilities.loadImageIcon("com/jme3/gde/core/icons/front.png", false);
+            ImageUtilities.loadImageIcon(ICONS_PATH + "view-front.svg", false);
     public static final ImageIcon audioTrack =
             ImageUtilities.loadImageIcon(AUDIO_TRACK, false);
     public static final ImageIcon effectTrack =
