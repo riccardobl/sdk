@@ -13,7 +13,7 @@ The build process with the netbeans installers (`ant build-installers`) is a bit
 ### What has to be done for a new Version?
 Now this part is actually for me so I don't forget it :P  
 
-Change http://wiki.jmonkeyengine.org/doku.php/sdk:welcome:3_1 every tag to keep up with the version number and then save it as nbres:/com/jme3/gde/docs/sdk/welcome/local.html  
+Review the welcome text in `jme3-welcome-screen/src/com/jme3/gde/welcome/Bundle.properties` and verify the SDK troubleshooting links in the JDK warning, the scene viewer and JavaHelp. Use the canonical URL of the published SDK page. Its documentation version may differ from the engine release.
 
 ### How to Upgrade Dependencies
 See `nbi/stub/ext/infra/build/products/README` for now. It will be included in the docs and so the README will only be a link to that.  

@@ -717,7 +717,7 @@ public class SceneApplication extends LegacyApplication implements LookupProvide
     private static final ActionListener lst = (ActionEvent e) -> {
         try {
             HtmlBrowser.URLDisplayer.getDefault().showURL(
-                    URI.create("https://wiki.jmonkeyengine.org/docs/3.4/sdk/troubleshooting.html#troubleshooting-jmonkeyengine3-sdk").toURL());
+                    URI.create("https://wiki.jmonkeyengine.org/docs/3.9/sdk/troubleshooting.html#troubleshooting-jmonkeyengine3-sdk").toURL());
         } catch (MalformedURLException ex) {
             Exceptions.printStackTrace(ex);
         }
