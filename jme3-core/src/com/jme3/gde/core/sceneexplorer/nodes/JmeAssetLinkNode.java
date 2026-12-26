@@ -37,6 +37,7 @@ import com.jme3.gde.core.scene.SceneApplication;
 import com.jme3.gde.core.sceneexplorer.nodes.actions.AddUserDataAction;
 import com.jme3.gde.core.sceneexplorer.nodes.actions.NewControlPopup;
 import com.jme3.scene.AssetLinkNode;
+import com.jme3.gde.core.sceneexplorer.nodes.actions.LinkedModelAction;
 import com.jme3.scene.control.Control;
 import java.awt.Image;
 import java.io.IOException;
@@ -115,6 +116,9 @@ public class JmeAssetLinkNode extends JmeNode {
                         SystemAction.get(CopyAction.class),};
         } else {
             return new Action[]{
+                        new LinkedModelAction(this, geom, true),
+                        new LinkedModelAction(this, geom, false),
+                        null,
                         new NewControlPopup(this),
                         Actions.alwaysEnabled(new AddUserDataAction(this), "Add User Data", "", false),
                         SystemAction.get(RenameAction.class),
