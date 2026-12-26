@@ -39,10 +39,8 @@ import com.jme3.scene.Node;
 import com.jme3.scene.Spatial;
 import com.jme3.texture.Texture;
 import com.jme3.util.SkyFactory;
-import java.awt.Component;
 import java.awt.Dialog;
 import java.text.MessageFormat;
-import javax.swing.JComponent;
 import org.openide.DialogDisplayer;
 import org.openide.WizardDescriptor;
 
@@ -54,7 +52,6 @@ import org.openide.WizardDescriptor;
 @SuppressWarnings({"unchecked", "rawtypes"})
 public class AddSkyboxAction extends AbstractNewSpatialWizardAction {
 
-    private WizardDescriptor.Panel[] panels;
 
     public AddSkyboxAction() {
         name = "Skybox..";
@@ -62,7 +59,7 @@ public class AddSkyboxAction extends AbstractNewSpatialWizardAction {
 
     @Override
     protected Object showWizard(org.openide.nodes.Node node) {
-        WizardDescriptor wizardDescriptor = new WizardDescriptor(getPanels());
+        WizardDescriptor wizardDescriptor = new WizardDescriptor(SkyboxWizardPanel1.newSteps());
         wizardDescriptor.setTitleFormat(new MessageFormat("{0}"));
         wizardDescriptor.setTitle("Skybox Wizard");
         Dialog dialog = DialogDisplayer.getDefault().createDialog(wizardDescriptor);
@@ -107,40 +104,5 @@ public class AddSkyboxAction extends AbstractNewSpatialWizardAction {
             }
             return SkyFactory.createSky(pm, pm.loadTexture(newKey), normalScale, type);
         }
-    }
-
-    /**
-     * Initialize panels representing individual wizard's steps and sets
-     * various properties for them influencing wizard appearance.
-     */
-    private WizardDescriptor.Panel[] getPanels() {
-        if (panels == null) {
-            panels = new WizardDescriptor.Panel[]{
-                        new SkyboxWizardPanel1(),
-                        new SkyboxWizardPanel2()
-                    };
-            String[] steps = new String[panels.length];
-            for (int i = 0; i < panels.length; i++) {
-                Component c = panels[i].getComponent();
-                // Default step name to component name of panel. Mainly useful
-                // for getting the name of the target chooser to appear in the
-                // list of steps.
-                steps[i] = c.getName();
-                if (c instanceof JComponent) { // assume Swing components
-                    JComponent jc = (JComponent) c;
-                    // Sets step number of a component
-                    jc.putClientProperty(WizardDescriptor.PROP_CONTENT_SELECTED_INDEX, i);
-                    // Sets steps names for a panel
-                    jc.putClientProperty(WizardDescriptor.PROP_CONTENT_DATA, steps);
-                    // Turn on subtitle creation on each step
-                    jc.putClientProperty(WizardDescriptor.PROP_AUTO_WIZARD_STYLE, Boolean.TRUE);
-                    // Show steps on the left side with the image on the background
-                    jc.putClientProperty(WizardDescriptor.PROP_CONTENT_DISPLAYED, Boolean.TRUE);
-                    // Turn on numbering of all steps
-                    jc.putClientProperty(WizardDescriptor.PROP_CONTENT_NUMBERED, Boolean.TRUE);
-                }
-            }
-        }
-        return panels;
     }
 }

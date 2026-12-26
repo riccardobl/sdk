@@ -32,6 +32,7 @@
 package com.jme3.gde.terraineditor.sky;
 
 import java.awt.Component;
+import javax.swing.JComponent;
 import javax.swing.event.ChangeListener;
 import org.openide.WizardDescriptor;
 import org.openide.util.HelpCtx;
@@ -44,6 +45,22 @@ public class SkyboxWizardPanel1 implements WizardDescriptor.Panel {
      * component from this class, just use getComponent().
      */
     private Component component;
+
+    /** Keep texture editors and project references local to one invocation. */
+    static WizardDescriptor.Panel[] newSteps() {
+        WizardDescriptor.Panel[] steps = {new SkyboxWizardPanel1(), new SkyboxWizardPanel2()};
+        String[] names = new String[steps.length];
+        for (int i = 0; i < steps.length; i++) {
+            JComponent view = (JComponent) steps[i].getComponent();
+            names[i] = view.getName();
+            view.putClientProperty(WizardDescriptor.PROP_CONTENT_SELECTED_INDEX, i);
+            view.putClientProperty(WizardDescriptor.PROP_CONTENT_DATA, names);
+            view.putClientProperty(WizardDescriptor.PROP_AUTO_WIZARD_STYLE, true);
+            view.putClientProperty(WizardDescriptor.PROP_CONTENT_DISPLAYED, true);
+            view.putClientProperty(WizardDescriptor.PROP_CONTENT_NUMBERED, true);
+        }
+        return steps;
+    }
 
     // Get the visual component for the panel. In this template, the component
     // is kept separate. This can be more efficient: if the wizard is created
