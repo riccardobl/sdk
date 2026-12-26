@@ -217,6 +217,14 @@ public abstract class AbstractFilterNode extends AbstractNode implements FilterN
             } else {
                 prop = new SceneExplorerProperty(getExplorerObjectClass().cast(obj), returntype, method, setter, this);
             }
+            if (obj instanceof com.jme3.shadow.AbstractShadowFilter) {
+                if ("getShadowZExtend".equals(method)) {
+                    prop.setValue("shadowDistance", Boolean.TRUE);
+                } else if ("getShadowZFadeLength".equals(method)) {
+                    prop.setValue("shadowFade", Boolean.TRUE);
+                    prop.setShortDescription("Set Shadow Z Extend above zero before editing the fade length.");
+                }
+            }
             prop.setName(name);
 
         } catch (NoSuchMethodException ex) {

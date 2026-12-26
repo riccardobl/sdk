@@ -18,6 +18,9 @@ final class FilterControls extends JPanel {
     private final PropertyChangeListener changes = event -> EventQueue.invokeLater(this::refresh);
     private AbstractFilterNode selected;
     private boolean syncing;
+    private JSpinner shadowDistance;
+    private JSpinner shadowFade;
+    private JLabel fadeLabel;
 
     FilterControls() {
         super(new GridLayout(0, 1, 0, 4));
@@ -30,6 +33,8 @@ final class FilterControls extends JPanel {
         }
         selected = node;
         inputs.clear();
+        shadowDistance = shadowFade = null;
+        fadeLabel = null;
         removeAll();
         if (node != null) {
             node.addPropertyChangeListener(changes);
@@ -70,6 +75,14 @@ final class FilterControls extends JPanel {
         String name = property.getDisplayName();
         JLabel label = new JLabel(name);
         label.setLabelFor(input);
+        if (Boolean.TRUE.equals(property.getValue("shadowDistance"))) {
+            shadowDistance = input;
+        } else if (Boolean.TRUE.equals(property.getValue("shadowFade"))) {
+            shadowFade = input;
+            fadeLabel = label;
+            label.setToolTipText(property.getShortDescription());
+            input.setToolTipText(property.getShortDescription());
+        }
         input.getAccessibleContext().setAccessibleName(name);
         JPanel row = new JPanel(new BorderLayout(8, 0));
         row.add(label, BorderLayout.CENTER);
@@ -111,6 +124,13 @@ final class FilterControls extends JPanel {
                     entry.getValue().setValue(value);
                     entry.getValue().setEnabled(true);
                 }
+            }
+            if (shadowFade != null && shadowDistance != null) {
+                boolean ready = shadowDistance.isEnabled()
+                        && ((Number) shadowDistance.getValue()).floatValue() > 0;
+                shadowFade.setEnabled(ready);
+                fadeLabel.setText(ready ? shadowFade.getAccessibleContext().getAccessibleName()
+                        : "Fade needs Shadow Z Extend > 0");
             }
         } catch (IllegalAccessException | InvocationTargetException ex) {
             Exceptions.printStackTrace(ex);
