@@ -27,7 +27,6 @@ package com.jme3.gde.core.scene;
 import com.jme3.app.LegacyApplication;
 import com.jme3.app.StatsView;
 import com.jme3.asset.AssetManager;
-import com.jme3.bullet.BulletAppState;
 import com.jme3.environment.EnvironmentCamera;
 import com.jme3.font.BitmapFont;
 import com.jme3.font.BitmapText;
@@ -130,7 +129,7 @@ public class SceneApplication extends LegacyApplication implements LookupProvide
     private AwtPanel panel;
     private ViewPort overlayView;
     boolean useCanvas = false;
-    private BulletAppState physicsState;
+    private PhysicsPreview physicsPreview;
     private Thread thread;
     private NodeSyncAppState nodeSync;
     private FakeApplication fakeApp;
@@ -461,11 +460,7 @@ public class SceneApplication extends LegacyApplication implements LookupProvide
         //TODO: state list is not thread safe..
         fakeApp.removeCurrentStates();
         enqueue(() -> {
-            if (physicsState != null) {
-                physicsState.getPhysicsSpace().removeAll(rootNode);
-                getStateManager().detach(physicsState);
-                physicsState = null;
-            }
+            stopPhysicsPreview();
             //TODO: possibly dangerous (new var is created in EDT
             if (fakeApp != null) {
                 fakeApp.cleanupFakeApp();
@@ -652,23 +647,41 @@ public class SceneApplication extends LegacyApplication implements LookupProvide
         }
     }
 
-    public void setPhysicsEnabled(final boolean enabled) {
+    public void setPhysicsDebugVisible(boolean visible) {
         enqueue(() -> {
-            if (enabled) {
-                if (physicsState == null) {
-                    physicsState = new BulletAppState();
-                    getStateManager().attach(physicsState);
-                    physicsState.getPhysicsSpace().addAll(rootNode);
-                }
-            } else {
-                if (physicsState != null) {
-                    physicsState.getPhysicsSpace().removeAll(rootNode);
-                    getStateManager().detach(physicsState);
-                    physicsState = null;
+            if (physicsPreview != null) {
+                physicsPreview.setDebugVisible(visible);
+            }
+        });
+    }
+
+    public void setPhysicsEnabled(boolean enabled) {
+        SceneRequest request = currentSceneRequest;
+        enqueue(() -> {
+            if (request == null || request != currentSceneRequest || !request.isDisplayed()) {
+                return;
+            }
+            if (!enabled) {
+                stopPhysicsPreview();
+            } else if (physicsPreview == null && request.getRootNode() != null
+                    && request.getRootNode().getParent() == rootNode) {
+                try {
+                    physicsPreview = new PhysicsPreview(getStateManager(), request.getRootNode());
+                } catch (RuntimeException | LinkageError failure) {
+                    logger.log(Level.WARNING, "Cannot start physics preview", failure);
+                    DialogDisplayer.getDefault().notifyLater(new NotifyDescriptor.Message(
+                            "Cannot start physics preview. " + failure.getMessage(), NotifyDescriptor.ERROR_MESSAGE));
                 }
             }
-            return null;
         });
+    }
+
+    private void stopPhysicsPreview() {
+        if (physicsPreview != null) {
+            PhysicsPreview preview = physicsPreview;
+            physicsPreview = null;
+            preview.close();
+        }
     }
 
     /**
