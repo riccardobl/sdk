@@ -34,7 +34,10 @@ package com.jme3.gde.materialdefinition.shadervisual;
 import com.jme3.gde.materialdefinition.MatDefDataObject;
 import javax.swing.Action;
 import javax.swing.JComponent;
+import javax.swing.JEditorPane;
+import javax.swing.JMenuItem;
 import javax.swing.JPanel;
+import javax.swing.JPopupMenu;
 import javax.swing.text.EditorKit;
 import org.netbeans.core.spi.multiview.CloseOperationState;
 import org.netbeans.core.spi.multiview.MultiViewElement;
@@ -64,13 +67,27 @@ public final class MatDefShaderElement extends JPanel implements MultiViewElemen
         obj = lkp.lookup(MatDefDataObject.class);
         assert obj != null;
         initComponents();
-        toolbar.setParent(this);       
-        refresh();
+        toolbar.setParent(this);
 
         String mime = "text/x-glsl";
         EditorKit ek = CloneableEditorSupport.getEditorKit(mime);
         jEditorPane1.setEditorKit(ek);
-        jEditorPane1.setContentType(mime);                
+        jEditorPane1.setContentType(mime);
+        installPopup(jEditorPane1);
+        refresh();
+    }
+
+    static void installPopup(JEditorPane editor) {
+        var menu = new JPopupMenu();
+        var copy = new JMenuItem("Copy");
+        copy.addActionListener(event -> editor.copy());
+        copy.setEnabled(editor.getSelectionStart() != editor.getSelectionEnd());
+        editor.addCaretListener(event -> copy.setEnabled(event.getDot() != event.getMark()));
+        menu.add(copy);
+        var selectAll = new JMenuItem("Select All");
+        selectAll.addActionListener(event -> editor.selectAll());
+        menu.add(selectAll);
+        editor.setComponentPopupMenu(menu);
     }
 
     public final void refresh() {
