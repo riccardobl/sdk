@@ -85,25 +85,37 @@ artifacts {
 tasks.register('checkPlatformConfig') {
     description = "Downloads the NetBeans platform base and registers it in the SDK project if needed"
     def platformFile = file("nbproject/private/platform-private.properties")
-    if (!platformFile.exists()) {
+    doLast {
         def netbeansFolder = file("netbeans")
-        if (!netbeansFolder.exists() || netbeansFolder.list().length == 0) {
-            println "Downloading NetBeans Platform base, this only has to be done once.."
-            /* The following method is discouraged as it does not handle HTTP 301 Redirects
-             * def f = file("netbeans.zip")
-             * new URL(netbeansUrl).withInputStream{ i -> f.withOutputStream{ it << i }}
-             */
+        def release = file("netbeans/nb/build_info")
+        if (netbeansFolder.exists() && netbeansFolder.list().length != 0) {
+            if (!release.exists() || !(release.text =~ /(?m)^Number:\s+32-/)) {
+                throw new GradleException("Expected Apache NetBeans 32. Move the old netbeans directory aside and rebuild.")
+            }
+        } else {
+            def archive = file("build/netbeans-32-bin.zip")
+            archive.parentFile.mkdirs()
             download.run {
                 src netbeansUrl
-                dest "netbeans.zip"
-                overwrite false // however if overwrite matters the build failed anyway
+                dest archive
+                overwrite false
             }
-
+            def digest = java.security.MessageDigest.getInstance("SHA-512")
+            archive.withInputStream { input ->
+                byte[] buffer = new byte[65536]
+                for (int n = input.read(buffer); n >= 0; n = input.read(buffer)) {
+                    digest.update(buffer, 0, n)
+                }
+            }
+            if (digest.digest().encodeHex().toString() != netbeansSha512) {
+                archive.delete()
+                throw new GradleException("Unexpected checksum for " + netbeansUrl)
+            }
             copy {
-                from zipTree(file("netbeans.zip"))
+                from zipTree(archive)
                 into "."
             }
-            file("netbeans.zip").delete()
+            archive.delete()
         }
         file("nbproject/private/").mkdirs()
         platformFile.createNewFile()
