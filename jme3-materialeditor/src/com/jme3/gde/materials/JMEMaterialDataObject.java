@@ -31,18 +31,24 @@
  */
 package com.jme3.gde.materials;
 
+import com.jme3.gde.core.assets.AssetDataNode;
 import com.jme3.gde.core.assets.AssetDataObject;
 import com.jme3.gde.core.assets.ProjectAssetManager;
 import com.jme3.gde.core.icons.IconList;
 import com.jme3.gde.materials.multiview.MaterialOpenSupport;
 import java.io.IOException;
+import javax.swing.Action;
+import org.openide.actions.OpenAction;
+import org.openide.cookies.OpenCookie;
 import org.openide.filesystems.FileObject;
 import org.openide.filesystems.MIMEResolver;
 import org.openide.loaders.DataObject;
 import org.openide.loaders.DataObjectExistsException;
 import org.openide.loaders.MultiFileLoader;
-import org.openide.nodes.CookieSet;
+import org.openide.nodes.Children;
 import org.openide.nodes.Node;
+import org.openide.util.Lookup;
+import org.openide.util.actions.SystemAction;
 
 @MIMEResolver.ExtensionRegistration(
         displayName = "jME3 Material",
@@ -52,12 +58,39 @@ import org.openide.nodes.Node;
 @DataObject.Registration(displayName = "jME3 Material", mimeType = "text/jme3material", iconBase = IconList.MATERIAL)
 public class JMEMaterialDataObject extends AssetDataObject {
 
+    private final Lookup.Result<ProjectAssetManager> managers;
+    private MaterialOpenSupport opener;
+
     public JMEMaterialDataObject(FileObject pf, MultiFileLoader loader) throws DataObjectExistsException, IOException {
         super(pf, loader);
-        CookieSet cookies = getCookieSet();
-        if (getLookup().lookup(ProjectAssetManager.class) != null) {
-            cookies.add((Node.Cookie) new MaterialOpenSupport(getPrimaryEntry()));
+        // Gradle may attach the manager after the file and its node have been created.
+        managers = contentLookup.lookupResult(ProjectAssetManager.class);
+        managers.addLookupListener(event -> updateOpener());
+        updateOpener();
+    }
+
+    private synchronized void updateOpener() {
+        if (managers.allInstances().isEmpty()) {
+            if (opener != null) {
+                getCookieSet().remove(opener);
+                opener = null;
+            }
+        } else if (opener == null) {
+            opener = new MaterialOpenSupport(getPrimaryEntry());
+            getCookieSet().add(opener);
         }
     }
 
+    @Override protected Node createNodeDelegate() {
+        var node = new AssetDataNode(this, Children.LEAF, getLookup()) {
+            @Override public Action getPreferredAction() {
+                if (!JMEMaterialDataObject.this.isTemplate() && getLookup().lookup(OpenCookie.class) != null) {
+                    return SystemAction.get(OpenAction.class);
+                }
+                return super.getPreferredAction();
+            }
+        };
+        node.setIconBaseWithExtension(IconList.MATERIAL);
+        return node;
+    }
 }
