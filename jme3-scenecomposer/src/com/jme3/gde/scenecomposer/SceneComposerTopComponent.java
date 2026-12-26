@@ -1434,6 +1434,7 @@ private void jToggleSelectGeomActionPerformed(java.awt.event.ActionEvent evt) {/
                         dobj.saveAsset();
                     } catch (IOException ex) {
                         Exceptions.printStackTrace(ex);
+                        return;
                     }
                 }
                 Runnable call = new Runnable() {

@@ -44,7 +44,9 @@ import java.lang.reflect.InvocationTargetException;
 import java.util.Iterator;
 import java.util.LinkedList;
 import java.util.List;
-import java.util.concurrent.Callable;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.concurrent.ExecutionException;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import org.apache.commons.beanutils.BeanUtils;
@@ -85,17 +87,42 @@ public class AssetDataObject extends MultiDataObject {
     protected final List<FileObject> assetList = new LinkedList<FileObject>();
     protected final List<AssetKey> assetKeyList = new LinkedList<AssetKey>();
     protected final List<AssetKey> failedList = new LinkedList<AssetKey>();
-    protected SaveCookie saveCookie = new SaveCookie() {
-        public void save() throws IOException {
-            //TODO: On OpenGL thread? -- safest way.. with get()?
-            SceneApplication.getApplication().enqueue(new Callable() {
-                public Object call() throws Exception {
-                    saveAsset();
-                    return null;
-                }
-            });
+    private final Map<Object, SaveCookie> relatedSaves = new LinkedHashMap<>();
+    protected SaveCookie saveCookie = this::saveOnSceneThread;
+
+    private void saveOnSceneThread() throws IOException {
+        var application = SceneApplication.getApplication();
+        if (application.isOgl()) {
+            saveAsset();
+            return;
         }
-    };
+        try {
+            application.enqueue(() -> {
+                saveAsset();
+                return null;
+            }).get();
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Interrupted while saving " + getName(), ex);
+        } catch (ExecutionException ex) {
+            if (ex.getCause() instanceof IOException failure) {
+                throw failure;
+            }
+            throw new IOException("Cannot save " + getName(), ex.getCause());
+        }
+    }
+
+    /**
+     * Save an edited external resource along with this asset, even after an
+     * editor switch. Repeated edits to the same resource need only one write.
+     */
+    public synchronized void saveWithAsset(Object key, SaveCookie write) {
+        relatedSaves.put(key, write);
+        if (!isModified()) {
+            setModified(true);
+        }
+    }
+
     protected DataNode dataNode;
     protected AssetKey assetKey;
     protected Savable savable;
@@ -145,6 +172,9 @@ public class AssetDataObject extends MultiDataObject {
 
     @Override
     public synchronized void setModified(boolean modif) {
+        if (!modif) {
+            relatedSaves.clear();
+        }
         super.setModified(modif);
         if (modif && saveCookie != null) {
             getCookieSet().assign(SaveCookie.class, saveCookie);
@@ -190,10 +220,11 @@ public class AssetDataObject extends MultiDataObject {
         try {
             lock = getPrimaryFile().lock();
             listListener.start();
-            Savable spatial = (Savable) mgr.loadAsset(getAssetKey());
-            listListener.stop();
-            lock.releaseLock();
-            savable = spatial;
+            try {
+                savable = (Savable) mgr.loadAsset(getAssetKey());
+            } finally {
+                listListener.stop();
+            }
             logger.log(Level.INFO, "Loaded asset {0}", getName());
         } catch (Exception ex) {
             Exceptions.printStackTrace(ex);
@@ -213,8 +244,10 @@ public class AssetDataObject extends MultiDataObject {
      */
     public synchronized void saveAsset() throws IOException {
         if (savable == null) {
-            logger.log(Level.WARNING, "Trying to write asset failed, asset data null!\nImport failed?");
-            return;
+            throw new IOException("No loaded asset to save for " + getName());
+        }
+        for (SaveCookie write : relatedSaves.values()) {
+            write.save();
         }
         final Savable savable = this.savable;
         ProgressHandle progressHandle = ProgressHandle.createHandle("Saving File..");
@@ -245,8 +278,8 @@ public class AssetDataObject extends MultiDataObject {
             }
 
             progressHandle.finish();
-            setModified(false);
         }
+        setModified(false);
         logger.log(Level.INFO, "File {0} saved successfully", getPrimaryFile().getNameExt());
     }
 
@@ -414,6 +447,7 @@ public class AssetDataObject extends MultiDataObject {
         }
 
         public void stop() {
+            loadingThread = null;
             ProjectAssetManager pm = obj.getLookup().lookup(ProjectAssetManager.class);
             if (pm == null) {
                 return;

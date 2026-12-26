@@ -90,8 +90,12 @@ public class SpatialAssetDataObject extends AssetDataObject {
         closeAsset();
         try {
             listListener.start();
-            Spatial spatial = mgr.loadModel(getAssetKey());
-            listListener.stop();
+            Spatial spatial;
+            try {
+                spatial = mgr.loadModel(getAssetKey());
+            } finally {
+                listListener.stop();
+            }
             if (!(this instanceof BinaryModelDataObject)) {
                 SpatialUtil.storeOriginalPathUserData(spatial);
             }

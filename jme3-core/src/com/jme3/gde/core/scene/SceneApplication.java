@@ -32,7 +32,6 @@ import com.jme3.environment.EnvironmentCamera;
 import com.jme3.font.BitmapFont;
 import com.jme3.font.BitmapText;
 import com.jme3.gde.core.Installer;
-import com.jme3.gde.core.assets.AssetData;
 import com.jme3.gde.core.assets.AssetDataObject;
 import com.jme3.gde.core.scene.controller.AbstractCameraController;
 import com.jme3.gde.core.scene.processors.WireProcessor;
@@ -373,9 +372,8 @@ public class SceneApplication extends LegacyApplication implements LookupProvide
             NotifyUtil.show("OpenGL context not started!", "Click here to go to troubleshooting web page.", MessageType.WARNING, lst, 0);
             return;
         }
-        closeScene(currentSceneRequest, request);
         java.awt.EventQueue.invokeLater(() -> {
-            if (request == null) {
+            if (!closeSceneOnEdt(currentSceneRequest, request) || request == null) {
                 return;
             }
             currentSceneRequest = request;
@@ -428,80 +426,89 @@ public class SceneApplication extends LegacyApplication implements LookupProvide
      * @param request
      */
     public void closeScene(final SceneRequest request) {
-        closeScene(request, null);
+        java.awt.EventQueue.invokeLater(() -> closeSceneOnEdt(request, null));
     }
 
-    private void closeScene(final SceneRequest oldRequest, final SceneRequest newRequest) {
-        java.awt.EventQueue.invokeLater(() -> {
-            if (oldRequest == null) {
-                return;
+    private boolean closeSceneOnEdt(SceneRequest oldRequest, SceneRequest newRequest) {
+        if (oldRequest == null || oldRequest != currentSceneRequest) {
+            return true;
+        }
+        boolean leavingAsset = newRequest == null || newRequest.getDataObject() != oldRequest.getDataObject();
+        if (leavingAsset && !checkSave(oldRequest)) {
+            return false;
+        }
+        notifyClose(oldRequest);
+        currentSceneRequest = null;
+        if (leavingAsset) {
+            if (oldRequest.getDataObject() instanceof AssetDataObject asset) {
+                asset.closeAsset();
             }
-            notifyClose(oldRequest);
-            if (newRequest == null || newRequest.getDataObject() != oldRequest.getDataObject()) {
-                checkSave(oldRequest);
-                SceneUndoRedoManager manager = Lookup.getDefault().lookup(SceneUndoRedoManager.class);
-                if (manager != null) {
-                    manager.discardAllEdits();
-                }
+            SceneUndoRedoManager manager = Lookup.getDefault().lookup(SceneUndoRedoManager.class);
+            if (manager != null) {
+                manager.discardAllEdits();
             }
-            if (newRequest == null) {
-                setCurrentFileNode(null);
-                setWindowTitle("OpenGL Window");
-                setHelpContext(null);
+        }
+        if (newRequest == null) {
+            setCurrentFileNode(null);
+            setWindowTitle("OpenGL Window");
+            setHelpContext(null);
+        }
+        if (oldRequest.getRequester() instanceof SceneApplication) {
+            camController.disable();
+        }
+        enableCamLight(false);
+        viewPort.setBackgroundColor(backgroundColor);
+        //TODO: state list is not thread safe..
+        fakeApp.removeCurrentStates();
+        enqueue(() -> {
+            if (physicsState != null) {
+                physicsState.getPhysicsSpace().removeAll(rootNode);
+                getStateManager().detach(physicsState);
+                physicsState = null;
             }
-            if (oldRequest.getRequester() instanceof SceneApplication) {
-                camController.disable();
+            //TODO: possibly dangerous (new var is created in EDT
+            if (fakeApp != null) {
+                fakeApp.cleanupFakeApp();
             }
-            enableCamLight(false);
-            viewPort.setBackgroundColor(backgroundColor);
-            //TODO: state list is not thread safe..
-            fakeApp.removeCurrentStates();
-            enqueue(() -> {
-                if (physicsState != null) {
-                    physicsState.getPhysicsSpace().removeAll(rootNode);
-                    getStateManager().detach(physicsState);
-                    physicsState = null;
-                }
-                //TODO: possibly dangerous (new var is created in EDT
-                if (fakeApp != null) {
-                    fakeApp.cleanupFakeApp();
-                }
-                toolsNode.detachAllChildren();
-                rootNode.detachAllChildren();
-                // resetCam();
-                lastError = "";
-                oldRequest.setDisplayed(false);
-                return null;
-            });
+            toolsNode.detachAllChildren();
+            rootNode.detachAllChildren();
+            // resetCam();
+            lastError = "";
+            oldRequest.setDisplayed(false);
+            return null;
         });
+        return true;
     }
 
-    private void checkSave(SceneRequest request) {
-        if ((request != null) && request.getDataObject() != null
-                && request.getDataObject().isModified()) {
-            final DataObject req = request.getDataObject();
-            Confirmation mesg = new NotifyDescriptor.Confirmation("Scene has not been saved,\ndo you want to save it?",
-                    "Not Saved",
-                    NotifyDescriptor.YES_NO_OPTION);
-            DialogDisplayer.getDefault().notify(mesg);
-            if (mesg.getValue() == Confirmation.YES_OPTION) {
-                try {
-                    req.getLookup().lookup(AssetData.class).saveAsset();
-                } catch (IOException ex) {
-                    Exceptions.printStackTrace(ex);
-                }
-            } else if (mesg.getValue() == Confirmation.CANCEL_OPTION) {
-                return;
-            } else if (mesg.getValue() == Confirmation.NO_OPTION) {
-                req.setModified(false);
+    private boolean checkSave(SceneRequest request) {
+        DataObject file = request.getDataObject();
+        if (file == null || !file.isModified()) {
+            return true;
+        }
+        Confirmation prompt = new NotifyDescriptor.Confirmation(
+                "Save changes to " + file.getName() + "?", "Unsaved Scene",
+                NotifyDescriptor.YES_NO_CANCEL_OPTION);
+        Object answer = DialogDisplayer.getDefault().notify(prompt);
+        if (answer == Confirmation.NO_OPTION) {
+            file.setModified(false);
+            return true;
+        }
+        if (answer != Confirmation.YES_OPTION) {
+            return false;
+        }
+        try {
+            var save = file.getLookup().lookup(org.openide.cookies.SaveCookie.class);
+            if (save == null) {
+                throw new IOException("No save action is available for " + file.getName());
             }
-        }
-        if ((request != null) && (request.getDataObject() instanceof AssetDataObject)) {
-            AssetDataObject obj = (AssetDataObject) request.getDataObject();
-            obj.closeAsset();
+            save.save();
+            return !file.isModified();
+        } catch (IOException failure) {
+            DialogDisplayer.getDefault().notifyLater(new NotifyDescriptor.Message(
+                    "The scene is still open. " + failure.getMessage(), NotifyDescriptor.ERROR_MESSAGE));
+            return false;
         }
     }
-
 
     private void setWindowTitle(final String string) {
         SceneViewerTopComponent.findInstance().setDisplayName(string);
