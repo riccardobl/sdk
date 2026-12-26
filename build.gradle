@@ -163,7 +163,7 @@ tasks.register('copyBaseLibs') {
     }
 }
 
-copyBaseLibs.inputs.files configurations.corelibs.resolve()
+copyBaseLibs.inputs.files configurations.corelibs
 copyBaseLibs.outputs.dir "jme3-core-baselibs/release/modules/ext/"
 copyBaseLibs.outputs.dir "jme3-core-libraries/release/modules/ext/"
 
@@ -317,7 +317,7 @@ tasks.register('createBaseXml') {
         librariesProjectFile.write(extWriter.toString())
     }
 }
-createBaseXml.inputs.files configurations.corelibs.resolve()
+createBaseXml.inputs.files configurations.corelibs
 createBaseXml.outputs.file "jme3-core-baselibs/nbproject/project.xml"
 createBaseXml.outputs.file "jme3-core-libraries/nbproject/project.xml"
 
@@ -502,7 +502,10 @@ tasks.register('createProjectXml') {
                 volume {
                     type "classpath"
 
-                    resource "jar:nbinst://com.jme3.gde.project.baselibs/libs/${jmeJarFiles[0]}!/"
+                    // Third-party-only libraries have no jME jar of their own.
+                    if (!jmeJarFiles.isEmpty()) {
+                        resource "jar:nbinst://com.jme3.gde.project.baselibs/libs/${jmeJarFiles[0]}!/"
+                    }
 
                     /* Usually we don't add all the jmeJarFiles, this is because e.g. each library depends on core,
                      * some depend on jme3-terrain etc, but it's the users duty to add the correct libraries.
@@ -657,8 +660,8 @@ tasks.register('buildSdk') {
         ant.ant(dir: ".", antfile: "build.xml", target: "build")
     }
 }
-buildSdk.inputs.files configurations.corelibs.resolve()
-buildSdk.inputs.files configurations.optlibs.resolve()
+buildSdk.inputs.files configurations.corelibs
+buildSdk.inputs.files configurations.optlibs
 file('.').eachDir{
     if(it.name.startsWith("jme3-") && it.isDirectory()){
         buildSdk.inputs.dir it
