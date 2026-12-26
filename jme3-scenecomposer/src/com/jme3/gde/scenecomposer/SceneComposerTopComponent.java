@@ -112,8 +112,13 @@ public final class SceneComposerTopComponent extends TopComponent implements
     private final HelpCtx ctx = new HelpCtx("sdk.scene_composer");
     private ProjectAssetManager.ClassPathChangeListener listener;
 
+    private final TransformOptions transformOptions = new TransformOptions(() -> toolController);
+
     public SceneComposerTopComponent() {
         initComponents();
+        jToggleGrid.setComponentPopupMenu(transformOptions);
+        rotateButton.setComponentPopupMenu(transformOptions);
+        scaleButton.setComponentPopupMenu(transformOptions);
         setName(NbBundle.getMessage(SceneComposerTopComponent.class, "CTL_SceneComposerTopComponent"));
         setToolTipText(NbBundle.getMessage(SceneComposerTopComponent.class, "HINT_SceneComposerTopComponent"));
         setIcon(ImageUtilities.loadImage(ICON_PATH, true));
@@ -1321,7 +1326,19 @@ private void jToggleSelectGeomActionPerformed(java.awt.event.ActionEvent evt) {/
     }
 
     private boolean select(AbstractSceneExplorerNode[] nodes) {
-        if( nodes.length == 0) {
+        if (toolController != null) {
+            var selection = java.util.Arrays.stream(nodes)
+                    .filter(node -> node instanceof JmeSpatial && !node.isReadOnly())
+                    .map(node -> node.getLookup().lookup(Spatial.class))
+                    .filter(java.util.Objects::nonNull)
+                    .toList();
+            toolController.setMoveSelection(selection.size() == nodes.length ? selection : java.util.List.of());
+        }
+        if (nodes.length == 0) {
+            selectSpatial(null);
+            if (toolController != null) {
+                toolController.updateSelection(null);
+            }
             return false;
         }
         AbstractSceneExplorerNode first = nodes[0];
@@ -1330,6 +1347,9 @@ private void jToggleSelectGeomActionPerformed(java.awt.event.ActionEvent evt) {/
         }
         if (first instanceof JmeSpatial jmeSpatial) {
             selectSpatial(jmeSpatial.getLookup().lookup(Spatial.class));
+            if (nodes.length > 1) {
+                setSelectedObjectText(nodes.length + " selected");
+            }
             SceneExplorerTopComponent.findInstance().setSelectedNode(nodes);
             return true;
         } else if (toolController != null) {
@@ -1398,6 +1418,8 @@ private void jToggleSelectGeomActionPerformed(java.awt.event.ActionEvent evt) {/
                 toolController.cleanup();
             }
             toolController = new SceneComposerToolController(request.getToolNode(), request.getManager(), request.getJmeNode());
+            transformOptions.apply();
+            toolController.setSnapToGrid(jToggleGrid.isSelected());
             toolController.setToolListener(this);
             camController = new ComposerCameraController(SceneApplication.getApplication().getCamera(), request.getJmeNode());
             toolController.setEditorController(editorController);

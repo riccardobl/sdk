@@ -37,6 +37,9 @@ import com.jme3.gde.core.sceneexplorer.nodes.JmeNode;
 import com.jme3.gde.core.sceneexplorer.nodes.JmeSpatial;
 import com.jme3.gde.core.sceneviewer.SceneViewerTopComponent;
 import com.jme3.gde.scenecomposer.SceneEditTool;
+import com.jme3.gde.scenecomposer.tools.shortcuts.ShortcutManager;
+import java.util.LinkedHashSet;
+import org.openide.util.Lookup;
 import com.jme3.math.Vector2f;
 import com.jme3.math.Vector3f;
 import com.jme3.scene.AssetLinkNode;
@@ -73,7 +76,7 @@ public class SelectTool extends SceneEditTool {
                 Vector3f result = pickWorldLocation(getCamera(), screenCoord, rootNode);
                 if (result != null) {
                     if (toolController.isSnapToGrid()) {
-                        result.set(Math.round(result.x), result.y, Math.round(result.z));
+                        result.set(toolController.snap(result.x), result.y, toolController.snap(result.z));
                     }
                     toolController.doSetCursorLocation(result);
                 }
@@ -85,54 +88,38 @@ public class SelectTool extends SceneEditTool {
     @Override
     public void actionSecondary(final Vector2f screenCoord, boolean pressed, final JmeNode rootNode, DataObject dataObject) {
         if (pressed) {
-            Spatial selected;// = toolController.getSelectedSpatial();
-            // mouse down
-
-            if (!wasDraggingR && !wasDownR) { // wasn't dragging and was not down already
-                // pick on the spot
-                Spatial s = pickWorldSpatial(camera, screenCoord, rootNode);
-                if (!toolController.isSelectTerrain() && isTerrain(s)) {
-                    // only select non-terrain
-                    selected = null;
+            if (!wasDraggingR && !wasDownR) {
+                Spatial hit = pickWorldSpatial(camera, screenCoord, rootNode);
+                if (hit == null || (!toolController.isSelectTerrain() && isTerrain(hit))) {
                     return;
-                } else {
-
-                    // climb up and find the Model Node (parent) and select that, don't select the geom
-                    if (!toolController.isSelectGeometries()) {
-                        Spatial linkNodeParent = findModelNodeParent(s);
-                        if (linkNodeParent != null) {
-                            s = linkNodeParent;
-                        } else {
-                            return;
+                }
+                Spatial object = toolController.isSelectGeometries() ? hit : findModelNodeParent(hit);
+                if (object == null) {
+                    return;
+                }
+                Spatial target = findAssetLinkNode(object);
+                boolean toggle = Lookup.getDefault().lookup(ShortcutManager.class).isCtrlDown();
+                java.awt.EventQueue.invokeLater(() -> {
+                    JmeSpatial picked = rootNode.getChild(target);
+                    if (picked == null) {
+                        return;
+                    }
+                    var explorer = SceneExplorerTopComponent.findInstance();
+                    var selection = new LinkedHashSet<AbstractSceneExplorerNode>();
+                    if (toggle) {
+                        for (var node : explorer.getExplorerManager().getSelectedNodes()) {
+                            if (node instanceof JmeSpatial previous) {
+                                selection.add(previous);
+                            }
                         }
                     }
-                    // if the selected spatial is a sub spatial of a linked node
-                    // select the linked node
-                    s = findAssetLinkNode(s);
-
-                    final Spatial selec = s;
-                    selected = selec;
-                    java.awt.EventQueue.invokeLater(new Runnable() {
-
-                        @Override
-                        public void run() {
-                            if (selec != null) {
-                                doSelect();
-                            }
-                        }
-
-                        private void doSelect() {
-                            // in case of linked assets the selected node in the viewer is not necessarily in the explorer.
-                            JmeSpatial n = rootNode.getChild(selec);
-                            if (n != null) {
-                                SceneViewerTopComponent.findInstance().setActivatedNodes(new org.openide.nodes.Node[]{n});
-                                SceneExplorerTopComponent.findInstance().setSelectedNode(new AbstractSceneExplorerNode[]{n});
-                            }
-                        }
-                    });
-                }
-                // toolController will be updated by the SceneComposerTopComponent
-                //toolController.updateSelection(selected);
+                    if (!selection.remove(picked)) {
+                        selection.add(picked);
+                    }
+                    var nodes = selection.toArray(AbstractSceneExplorerNode[]::new);
+                    SceneViewerTopComponent.findInstance().setActivatedNodes(nodes);
+                    explorer.setSelectedNode(nodes);
+                });
             }
             wasDownR = true;
         } else {

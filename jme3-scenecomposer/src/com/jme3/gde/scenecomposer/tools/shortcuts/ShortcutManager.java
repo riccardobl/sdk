@@ -227,7 +227,8 @@ public class ShortcutManager {
      * @return true if the given kie is KEY_LCONTROL || KEY_RCONTROL
      */
     public static boolean isCtrlKey(KeyInputEvent kie) {
-        return (kie.getKeyCode() == KeyInput.KEY_LCONTROL || kie.getKeyCode() == KeyInput.KEY_RCONTROL);
+        return (kie.getKeyCode() == KeyInput.KEY_LCONTROL || kie.getKeyCode() == KeyInput.KEY_RCONTROL
+                || kie.getKeyCode() == KeyInput.KEY_LMETA || kie.getKeyCode() == KeyInput.KEY_RMETA);
     }
 
     /**

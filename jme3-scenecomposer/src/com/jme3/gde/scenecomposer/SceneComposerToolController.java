@@ -41,7 +41,7 @@ import com.jme3.gde.core.sceneexplorer.nodes.JmeNode;
 import com.jme3.gde.scenecomposer.gizmo.GizmoFactory;
 import com.jme3.gde.scenecomposer.tools.shortcuts.ShortcutManager;
 import com.jme3.input.event.KeyInputEvent;
-import com.jme3.math.FastMath;
+import com.jme3.gde.scenecomposer.tools.SelectionTransform;
 import com.jme3.math.Quaternion;
 import com.jme3.math.Ray;
 import com.jme3.math.Vector2f;
@@ -64,6 +64,7 @@ import org.openide.util.Lookup;
  */
 public class SceneComposerToolController extends SceneToolController {
 
+    private List<Spatial> moveSelection = List.of();
     private JmeNode rootNode;
     private SceneEditTool editTool;
     private SceneEditorController editorController;
@@ -78,7 +79,25 @@ public class SceneComposerToolController extends SceneToolController {
     private boolean selectGeometries = false;
     private TransformationType transformationType = TransformationType.local;
     
-    private final float fifteenDegs = FastMath.HALF_PI / 6f;
+    private volatile SelectionTransform.Pivot pivot = SelectionTransform.Pivot.CENTER;
+    private volatile float gridStep = 1;
+    private volatile float angleStep = 15;
+    private volatile float scaleStep = 0.1f;
+
+    public SelectionTransform beginTransform() {
+        return new SelectionTransform(selected, moveSelection, pivot, getCursorLocation(), this::selectedSpatialTransformed);
+    }
+
+    void setTransformOptions(SelectionTransform.Pivot pivot, float grid, float angle, float scale) {
+        this.pivot = pivot;
+        gridStep = grid;
+        angleStep = angle;
+        scaleStep = scale;
+    }
+
+    public float angleSnap() { return isSnapToGrid() ? angleStep : 0; }
+    public float scaleSnap() { return isSnapToGrid() ? scaleStep : 0; }
+    public float snap(float value) { return Math.round(value / gridStep) * gridStep; }
 
     public enum TransformationType {
         local, global, camera
@@ -192,9 +211,22 @@ public class SceneComposerToolController extends SceneToolController {
     }
 
     public void selectedSpatialTransformed() {
+        if (showSelection && selected != null) {
+            rebuildSelectionBox();
+        }
         if (editTool != null) {
             editTool.updateToolsTransformation();
         }
+    }
+
+    void setMoveSelection(List<Spatial> selection) {
+        SceneApplication.getApplication().enqueue(() -> {
+            moveSelection = selection;
+        });
+    }
+
+    public List<Spatial> getMoveSelection() {
+        return moveSelection;
     }
 
     public void setSelected(Spatial selected) {
@@ -428,74 +460,27 @@ public class SceneComposerToolController extends SceneToolController {
      */
     public void updateSelectedTranslation(final Vector3f translation, 
             final Vector3f constraints) {
+        selected.setLocalTranslation(snapTranslation(translation, constraints));
+    }
+
+    public Vector3f snapTranslation(Vector3f translation, Vector3f constraints) {
         if (isSnapToScene()) {
             translation.set(snapToScene(translation));
         }
         if (isSnapToGrid()) {
             if (constraints.x != 0f) {
-                translation.setX((int) translation.x);
+                translation.setX(snap(translation.x));
             }
             if (constraints.y != 0f) {
-                translation.setY((int) translation.y);
+                translation.setY(snap(translation.y));
             }
             if (constraints.z != 0f) {
-                translation.setZ((int) translation.z);
+                translation.setZ(snap(translation.z));
             }
         }
-        selected.setLocalTranslation(translation);
+        return translation;
     }
     
-    /**
-     * Update the selected spatial with rotation from user input
-     * 
-     * @param rotation absolute rotation
-     * @param constraints axes affected
-     */
-    public void updateSelectedRotation(final Quaternion rotation, 
-            final Vector3f constraints) {
-        if (isSnapToGrid()) {
-            final float[] angles = new float[3];
-            rotation.toAngles(angles);
-            
-            if (constraints.y != 0f) {
-                angles[1] = Math.round(angles[1] / FastMath.HALF_PI) 
-                        * fifteenDegs;
-            }
-            if (constraints.x != 0f) {
-                angles[0] = Math.round(angles[0] / FastMath.HALF_PI) 
-                        * fifteenDegs;
-            }
-            if (constraints.z != 0f) {
-                angles[2] = Math.round(angles[2] / FastMath.HALF_PI) 
-                        * fifteenDegs;
-            }
-            rotation.fromAngles(angles);
-        }
-        selected.setLocalRotation(rotation);
-    }
-    
-    /**
-     * Update the selected spatial with scale from user input
-     * 
-     * @param scale absolute scale
-     * @param constraints axes affected 
-     */
-    public void updateSelectedScale(final Vector3f scale, 
-            final Vector3f constraints) {
-        if (isSnapToGrid()) {
-            if (constraints.x != 0f) {
-                scale.setX((int) Math.max(scale.x, 1));
-            }
-            if (constraints.y != 0f) {
-                scale.setY((int) Math.max(scale.y, 1));
-            }
-            if (constraints.z != 0f) {
-                scale.setZ((int) Math.max(scale.z, 1));
-            }
-        }
-        selected.setLocalScale(scale);
-    }
-
     private Vector3f snapToScene(final Vector3f position) {
         final Ray ray = new Ray(position, Vector3f.UNIT_Y.negate());
         final CollisionResults collisionResults = new CollisionResults();

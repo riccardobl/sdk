@@ -6,7 +6,7 @@ package com.jme3.gde.scenecomposer.tools;
 
 import com.jme3.asset.AssetManager;
 import com.jme3.gde.core.sceneexplorer.nodes.JmeNode;
-import com.jme3.gde.core.undoredo.AbstractUndoableSceneEdit;
+
 import com.jme3.gde.scenecomposer.SceneComposerToolController;
 import com.jme3.gde.scenecomposer.SceneEditTool;
 import com.jme3.math.Quaternion;
@@ -26,8 +26,8 @@ public class ScaleTool extends SceneEditTool {
     private Vector3f pickedMarker;
     private Vector3f constraintAxis; //used for one axis scale
     private Vector3f startScale;
-    private Vector3f lastScale;
     private boolean wasDragging = false;
+    private SelectionTransform transform;
     private PickManager pickManager;
 
     public ScaleTool() {
@@ -50,7 +50,10 @@ public class ScaleTool extends SceneEditTool {
             pickedMarker = null; // mouse released, reset selection
             constraintAxis = Vector3f.UNIT_XYZ; // no axis constraint
             if (wasDragging) {
-                actionPerformed(new ScaleUndo(toolController.getSelectedSpatial(), startScale, lastScale));
+                if (transform.changed()) {
+                    transform.sceneRedo();
+                    actionPerformed(transform);
+                }
                 wasDragging = false;
             }
             pickManager.reset();
@@ -77,6 +80,7 @@ public class ScaleTool extends SceneEditTool {
                     pickManager.initiatePick(toolController.getSelectedSpatial(), PickManager.PLANE_XZ, getTransformType(), camera, screenCoord);
                     constraintAxis = Vector3f.UNIT_Z; // scale only Z
                 }
+                transform = toolController.beginTransform();
                 startScale = toolController.getSelectedSpatial().getLocalScale().clone();
                 wasDragging = true;
             }
@@ -107,7 +111,10 @@ public class ScaleTool extends SceneEditTool {
             pickedMarker = null; // mouse released, reset selection
             constraintAxis = Vector3f.UNIT_XYZ; // no axis constraint
             if (wasDragging) {
-                actionPerformed(new ScaleUndo(toolController.getSelectedSpatial(), startScale, lastScale));
+                if (transform.changed()) {
+                    transform.sceneRedo();
+                    actionPerformed(transform);
+                }
                 wasDragging = false;
             }
             pickManager.reset();
@@ -120,16 +127,14 @@ public class ScaleTool extends SceneEditTool {
                 float diff = pickManager.getLocalTranslation(constraintAxis).dot(constraintAxis);
                 diff += 1f;
                 Vector3f scale = startScale.mult(diff);
-                lastScale = scale;
-                toolController.updateSelectedScale(scale, pickedMarker);
+                transform.scale(scale, toolController.scaleSnap());
             } else if (pickedMarker.equals(ARROW_X) || pickedMarker.equals(ARROW_Y) || pickedMarker.equals(ARROW_Z)) {
                 // Get the translation in the spatial Space
                 Quaternion worldToSpatial = toolController.getSelectedSpatial().getWorldRotation().inverse();
                 Vector3f diff = worldToSpatial.mult(pickManager.getTranslation(constraintAxis));
                 diff.multLocal(0.5f);
                 Vector3f scale = startScale.add(diff);
-                toolController.updateSelectedScale(scale, pickedMarker);
-                lastScale = scale;
+                transform.scale(scale, toolController.scaleSnap());
             }
             updateToolsTransformation();
         }
@@ -145,35 +150,11 @@ public class ScaleTool extends SceneEditTool {
     private void cancel() {
         if (wasDragging) {
             wasDragging = false;
-            toolController.getSelectedSpatial().setLocalScale(startScale);
+            transform.sceneUndo();
             setDefaultAxisMarkerColors();
             pickedMarker = null; // mouse released, reset selection
             pickManager.reset();
         }
     }
 
-    private class ScaleUndo extends AbstractUndoableSceneEdit {
-
-        private Spatial spatial;
-        private Vector3f before, after;
-
-        ScaleUndo(Spatial spatial, Vector3f before, Vector3f after) {
-            this.spatial = spatial;
-            this.before = before;
-            this.after = after;
-        }
-
-        @Override
-        public void sceneUndo() {
-            spatial.setLocalScale(before);
-            toolController.selectedSpatialTransformed();
-        }
-
-        @Override
-        public void sceneRedo() {
-            spatial.setLocalScale(after);
-            toolController.selectedSpatialTransformed();
-        }
-
-    }
 }

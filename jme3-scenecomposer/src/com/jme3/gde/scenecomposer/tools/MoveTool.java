@@ -5,10 +5,7 @@
 package com.jme3.gde.scenecomposer.tools;
 
 import com.jme3.asset.AssetManager;
-import com.jme3.bullet.control.CharacterControl;
-import com.jme3.bullet.control.RigidBodyControl;
 import com.jme3.gde.core.sceneexplorer.nodes.JmeNode;
-import com.jme3.gde.core.undoredo.AbstractUndoableSceneEdit;
 import com.jme3.gde.scenecomposer.SceneComposerToolController;
 import com.jme3.gde.scenecomposer.SceneEditTool;
 import com.jme3.math.Vector2f;
@@ -32,7 +29,7 @@ public class MoveTool extends SceneEditTool {
     private Vector3f constraintAxis; //used for one axis move
     private boolean wasDragging = false;
     private Vector3f startPosition;
-    private Vector3f lastPosition;
+    private SelectionMove move;
     private PickManager pickManager;
 
     public MoveTool() {
@@ -55,10 +52,12 @@ public class MoveTool extends SceneEditTool {
             setDefaultAxisMarkerColors();
             pickedMarker = null; // mouse released, reset selection
             constraintAxis = Vector3f.UNIT_XYZ; // no constraint
-            if (wasDragging) {
-                actionPerformed(new MoveUndo(toolController.getSelectedSpatial(), startPosition, lastPosition));
-                wasDragging = false;
+            if (wasDragging && move.changed()) {
+                move.sceneRedo();
+                actionPerformed(move);
             }
+            move = null;
+            wasDragging = false;
             pickManager.reset();
         } else {
             if (toolController.getSelectedSpatial() == null) {
@@ -88,6 +87,8 @@ public class MoveTool extends SceneEditTool {
                     constraintAxis = Vector3f.UNIT_Z; // move only Z
                 }
                 startPosition = toolController.getSelectedSpatial().getLocalTranslation().clone();
+                move = new SelectionMove(toolController.getSelectedSpatial(), toolController.getMoveSelection(),
+                        toolController::selectedSpatialTransformed);
                 wasDragging = true;
             }
         }
@@ -117,10 +118,12 @@ public class MoveTool extends SceneEditTool {
             setDefaultAxisMarkerColors();
             pickedMarker = null; // mouse released, reset selection
             constraintAxis = Vector3f.UNIT_XYZ; // no constraint
-            if (wasDragging) {
-                actionPerformed(new MoveUndo(toolController.getSelectedSpatial(), startPosition, lastPosition));
-                wasDragging = false;
+            if (wasDragging && move.changed()) {
+                move.sceneRedo();
+                actionPerformed(move);
             }
+            move = null;
+            wasDragging = false;
             pickManager.reset();
         } else if (wasDragging == true) {
             if (!pickManager.updatePick(camera, screenCoord)) {
@@ -136,12 +139,15 @@ public class MoveTool extends SceneEditTool {
             Vector3f position;
             Spatial parent = toolController.getSelectedSpatial().getParent();
             if (parent != null) {
-                position = startPosition.add(parent.getWorldRotation().inverse().mult(diff));
+                Vector3f scale = parent.getWorldScale();
+                if (scale.x == 0f || scale.y == 0f || scale.z == 0f) {
+                    return;
+                }
+                position = startPosition.add(parent.getWorldRotation().inverse().mult(diff).divideLocal(scale));
             } else {
                 position = startPosition.add(diff);
             }
-            lastPosition = position;
-            toolController.updateSelectedTranslation(position, pickedMarker);
+            move.preview(toolController.snapTranslation(position, pickedMarker));
             updateToolsTransformation();
         }
     }
@@ -156,58 +162,12 @@ public class MoveTool extends SceneEditTool {
     private void cancel() {
         if (wasDragging) {
             wasDragging = false;
-            toolController.getSelectedSpatial().setLocalTranslation(startPosition);
+            move.sceneUndo();
+            move = null;
             setDefaultAxisMarkerColors();
             pickedMarker = null; // mouse released, reset selection
             constraintAxis = Vector3f.UNIT_XYZ; // no constraint
             pickManager.reset();
         }
     }
-
-    protected class MoveUndo extends AbstractUndoableSceneEdit {
-
-        private Spatial spatial;
-        private Vector3f before = new Vector3f(), after = new Vector3f();
-
-        MoveUndo(Spatial spatial, Vector3f before, Vector3f after) {
-            this.spatial = spatial;
-            this.before.set(before);
-            if (after != null) {
-                this.after.set(after);
-            }
-        }
-
-        @Override
-        public void sceneUndo() {
-            spatial.setLocalTranslation(before);
-            RigidBodyControl control = spatial.getControl(RigidBodyControl.class);
-            if (control != null) {
-                control.setPhysicsLocation(spatial.getWorldTranslation());
-            }
-            CharacterControl character = spatial.getControl(CharacterControl.class);
-            if (character != null) {
-                character.setPhysicsLocation(spatial.getWorldTranslation());
-            }
-            //     toolController.selectedSpatialTransformed();
-        }
-
-        @Override
-        public void sceneRedo() {
-            spatial.setLocalTranslation(after);
-            RigidBodyControl control = spatial.getControl(RigidBodyControl.class);
-            if (control != null) {
-                control.setPhysicsLocation(spatial.getWorldTranslation());
-            }
-            CharacterControl character = spatial.getControl(CharacterControl.class);
-            if (character != null) {
-                character.setPhysicsLocation(spatial.getWorldTranslation());
-            }
-            //toolController.selectedSpatialTransformed();
-        }
-
-        public void setAfter(Vector3f after) {
-            this.after.set(after);
-        }
-    }
-
 }

@@ -7,7 +7,7 @@ package com.jme3.gde.scenecomposer.tools.shortcuts;
 
 import com.jme3.asset.AssetManager;
 import com.jme3.gde.core.sceneexplorer.nodes.JmeNode;
-import com.jme3.gde.core.undoredo.AbstractUndoableSceneEdit;
+import com.jme3.gde.scenecomposer.tools.SelectionTransform;
 import com.jme3.gde.scenecomposer.SceneComposerToolController;
 import com.jme3.gde.scenecomposer.tools.PickManager;
 import com.jme3.input.KeyInput;
@@ -29,11 +29,9 @@ public class RotateShortcut extends ShortcutTool {
     private Vector3f currentAxis;
     private StringBuilder numberBuilder;
     private Spatial spatial;
+    private SelectionTransform transform;
     private PickManager pickManager;
     private boolean pickEnabled;
-    private Quaternion startRotation;
-    private Quaternion finalRotation;
-    private Quaternion startWorldRotate;
 
     @Override
 
@@ -43,19 +41,21 @@ public class RotateShortcut extends ShortcutTool {
 
     @Override
     public void cancel() {
-        spatial.setLocalRotation(startRotation);
+        transform.sceneUndo();
         terminate();
     }
 
     private void apply() {
-        actionPerformed(new RotateUndo(toolController.getSelectedSpatial(), startRotation, finalRotation));
+        if (transform.changed()) {
+            transform.sceneRedo();
+            actionPerformed(transform);
+        }
         terminate();
     }
 
     private void init(Spatial selectedSpatial) {
         spatial = selectedSpatial;
-        startRotation = spatial.getLocalRotation().clone();
-        startWorldRotate = spatial.getWorldRotation().clone();
+        transform = toolController.beginTransform();
         currentAxis = Vector3f.UNIT_XYZ;
         pickManager = Lookup.getDefault().lookup(PickManager.class);
         pickEnabled = false;
@@ -93,16 +93,14 @@ public class RotateShortcut extends ShortcutTool {
                 cancel();
             } else if (enterHit) {
                 apply();
-            } else if (axisChanged && pickEnabled) {
-                pickEnabled = false;
-                spatial.setLocalRotation(startRotation.clone());
             } else if (axisChanged || numberChanged) {
-                //update transformation
-                /*         float number = ShortcutManager.getNumberKey(numberBuilder);
-                 Vector3f translation = currentAxis.mult(number);
-                 finalPosition = startPosition.add(translation);
-                 spatial.setLocalTranslation(finalPosition);
-                 */
+                pickEnabled = false;
+                transform.sceneUndo();
+                if (numberBuilder.length() > 0) {
+                    float number = ShortcutManager.getNumberKey(numberBuilder);
+                    var axis = currentAxis.equals(Vector3f.UNIT_XYZ) ? Vector3f.UNIT_Y : currentAxis;
+                    transform.rotate(new Quaternion().fromAngleAxis(number * com.jme3.math.FastMath.DEG_TO_RAD, axis), 0);
+                }
             }
 
         }
@@ -125,6 +123,9 @@ public class RotateShortcut extends ShortcutTool {
     @Override
     public void mouseMoved(Vector2f screenCoord, JmeNode rootNode, DataObject dataObject) {
 
+        if (numberBuilder.length() > 0) {
+            return;
+        }
         if (!pickEnabled) {
             if (currentAxis.equals(Vector3f.UNIT_XYZ)) {
                 pickManager.initiatePick(toolController.getSelectedSpatial(), camera.getRotation(), SceneComposerToolController.TransformationType.camera, camera, screenCoord);
@@ -145,9 +146,7 @@ public class RotateShortcut extends ShortcutTool {
 
         if (pickManager.updatePick(camera, screenCoord)) {
 
-            Quaternion rotation = startRotation.mult(pickManager.getRotation(startWorldRotate.inverse()));
-            toolController.updateSelectedRotation(rotation, Vector3f.UNIT_XYZ);
-            finalRotation = rotation;
+            transform.rotate(pickManager.getRotation(), toolController.angleSnap());
             updateToolsTransformation();
         }
     }
@@ -166,27 +165,4 @@ public class RotateShortcut extends ShortcutTool {
         }
     }
 
-    private class RotateUndo extends AbstractUndoableSceneEdit {
-
-        private Spatial spatial;
-        private Quaternion before, after;
-
-        RotateUndo(Spatial spatial, Quaternion before, Quaternion after) {
-            this.spatial = spatial;
-            this.before = before;
-            this.after = after;
-        }
-
-        @Override
-        public void sceneUndo() {
-            spatial.setLocalRotation(before);
-            toolController.selectedSpatialTransformed();
-        }
-
-        @Override
-        public void sceneRedo() {
-            spatial.setLocalRotation(after);
-            toolController.selectedSpatialTransformed();
-        }
-    }
 }

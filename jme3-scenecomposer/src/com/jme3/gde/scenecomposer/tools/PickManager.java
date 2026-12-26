@@ -96,7 +96,16 @@ public class PickManager {
      * @return true if the the new picked location is set, else return false.
      */
     public boolean updatePick(Camera camera, Vector2f screenCoord) {
+        if (spatial == null) {
+            return false;
+        }
         finalPickLoc = SceneEditTool.pickWorldLocation(camera, screenCoord, plane, null);
+        // A ray parallel to the drag plane can miss on mouse-down.
+        // Anchor at the first valid hit instead of jumping from the origin.
+        if (startPickLoc == null) {
+            startPickLoc = finalPickLoc;
+            return false;
+        }
         return finalPickLoc != null;
     }
 

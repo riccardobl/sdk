@@ -7,7 +7,7 @@ package com.jme3.gde.scenecomposer.tools.shortcuts;
 
 import com.jme3.asset.AssetManager;
 import com.jme3.gde.core.sceneexplorer.nodes.JmeNode;
-import com.jme3.gde.core.undoredo.AbstractUndoableSceneEdit;
+import com.jme3.gde.scenecomposer.tools.SelectionTransform;
 import com.jme3.gde.scenecomposer.SceneComposerToolController;
 import com.jme3.gde.scenecomposer.tools.PickManager;
 import com.jme3.input.KeyInput;
@@ -29,10 +29,10 @@ public class ScaleShortcut extends ShortcutTool {
     private Vector3f currentAxis;
     private StringBuilder numberBuilder;
     private Spatial spatial;
+    private SelectionTransform transform;
     private PickManager pickManager;
     private boolean pickEnabled;
     private Vector3f startScale;
-    private Vector3f finalScale;
 
     @Override
 
@@ -43,17 +43,21 @@ public class ScaleShortcut extends ShortcutTool {
 
     @Override
     public void cancel() {
-        spatial.setLocalScale(startScale);
+        transform.sceneUndo();
         terminate();
     }
 
     private void apply() {
-        actionPerformed(new ScaleUndo(toolController.getSelectedSpatial(), startScale, finalScale));
+        if (transform.changed()) {
+            transform.sceneRedo();
+            actionPerformed(transform);
+        }
         terminate();
     }
 
     private void init(Spatial selectedSpatial) {
         spatial = selectedSpatial;
+        transform = toolController.beginTransform();
         startScale = spatial.getLocalScale().clone();
         currentAxis = Vector3f.UNIT_XYZ;
         pickManager = Lookup.getDefault().lookup(PickManager.class);
@@ -92,15 +96,14 @@ public class ScaleShortcut extends ShortcutTool {
                 cancel();
             } else if (enterHit) {
                 apply();
-            } else if (axisChanged && pickEnabled) {
-                pickEnabled = false;
             } else if (axisChanged || numberChanged) {
-                //update transformation
-       /*         float number = ShortcutManager.getNumberKey(numberBuilder);
-                 Vector3f translation = currentAxis.mult(number);
-                 finalPosition = startPosition.add(translation);
-                 spatial.setLocalTranslation(finalPosition);
-                 */
+                pickEnabled = false;
+                transform.sceneUndo();
+                if (numberBuilder.length() > 0) {
+                    float number = ShortcutManager.getNumberKey(numberBuilder);
+                    var factors = currentAxis.mult(number - 1).addLocal(Vector3f.UNIT_XYZ);
+                    transform.scale(startScale.mult(factors), 0);
+                }
             }
 
         }
@@ -123,6 +126,9 @@ public class ScaleShortcut extends ShortcutTool {
     @Override
     public void mouseMoved(Vector2f screenCoord, JmeNode rootNode, DataObject dataObject) {
 
+        if (numberBuilder.length() > 0) {
+            return;
+        }
         if (!pickEnabled) {
             if (currentAxis.equals(Vector3f.UNIT_XYZ)) {
                 pickManager.initiatePick(toolController.getSelectedSpatial(), camera.getRotation(), SceneComposerToolController.TransformationType.camera, camera, screenCoord);
@@ -155,8 +161,7 @@ public class ScaleShortcut extends ShortcutTool {
                 diff.multLocal(0.5f);
                 scale = startScale.add(diff);
             }
-            finalScale = scale;
-            toolController.updateSelectedScale(scale, Vector3f.UNIT_XYZ);
+            transform.scale(scale, toolController.scaleSnap());
             updateToolsTransformation();
         }
     }
@@ -175,27 +180,4 @@ public class ScaleShortcut extends ShortcutTool {
         }
     }
 
-    private class ScaleUndo extends AbstractUndoableSceneEdit {
-
-        private Spatial spatial;
-        private Vector3f before, after;
-
-        ScaleUndo(Spatial spatial, Vector3f before, Vector3f after) {
-            this.spatial = spatial;
-            this.before = before;
-            this.after = after;
-        }
-
-        @Override
-        public void sceneUndo() {
-            spatial.setLocalScale(before);
-            toolController.selectedSpatialTransformed();
-        }
-
-        @Override
-        public void sceneRedo() {
-            spatial.setLocalScale(after);
-            toolController.selectedSpatialTransformed();
-        }
-    }
 }

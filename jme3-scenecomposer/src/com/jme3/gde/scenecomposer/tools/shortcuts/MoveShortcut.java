@@ -6,12 +6,10 @@
 package com.jme3.gde.scenecomposer.tools.shortcuts;
 
 import com.jme3.asset.AssetManager;
-import com.jme3.bullet.control.CharacterControl;
-import com.jme3.bullet.control.RigidBodyControl;
 import com.jme3.gde.core.sceneexplorer.nodes.JmeNode;
-import com.jme3.gde.core.undoredo.AbstractUndoableSceneEdit;
 import com.jme3.gde.scenecomposer.SceneComposerToolController;
 import com.jme3.gde.scenecomposer.tools.PickManager;
+import com.jme3.gde.scenecomposer.tools.SelectionMove;
 import com.jme3.input.KeyInput;
 import com.jme3.input.event.KeyInputEvent;
 import com.jme3.math.Vector2f;
@@ -33,7 +31,7 @@ public class MoveShortcut extends ShortcutTool {
     private PickManager pickManager;
     private boolean pickEnabled;
     private Vector3f startPosition;
-    private Vector3f finalPosition;
+    private SelectionMove move;
 
     @Override
 
@@ -43,18 +41,22 @@ public class MoveShortcut extends ShortcutTool {
 
     @Override
     public void cancel() {
-        spatial.setLocalTranslation(startPosition);
+        move.sceneUndo();
         terminate();
     }
 
     private void apply() {
-        actionPerformed(new MoveUndo(toolController.getSelectedSpatial(), startPosition, finalPosition));
+        if (move.changed()) {
+            move.sceneRedo();
+            actionPerformed(move);
+        }
         terminate();
     }
 
     private void init(Spatial selectedSpatial) {
         spatial = selectedSpatial;
         startPosition = spatial.getLocalTranslation().clone();
+        move = new SelectionMove(spatial, toolController.getMoveSelection(), toolController::selectedSpatialTransformed);
         currentAxis = Vector3f.UNIT_XYZ;
         pickManager = Lookup.getDefault().lookup(PickManager.class);
         pickEnabled = false;
@@ -106,8 +108,7 @@ public class MoveShortcut extends ShortcutTool {
                 //update transformation
                 float number = ShortcutManager.getNumberKey(numberBuilder);
                 Vector3f translation = currentAxis.mult(number);
-                finalPosition = startPosition.add(translation);
-                spatial.setLocalTranslation(finalPosition);
+                move.preview(startPosition.add(translation));
 
             }
 
@@ -161,12 +162,15 @@ public class MoveShortcut extends ShortcutTool {
             Vector3f position;
             Spatial parent = toolController.getSelectedSpatial().getParent();
             if (parent != null) {
-                position = startPosition.add(parent.getWorldRotation().inverse().mult(diff));
+                Vector3f scale = parent.getWorldScale();
+                if (scale.x == 0f || scale.y == 0f || scale.z == 0f) {
+                    return;
+                }
+                position = startPosition.add(parent.getWorldRotation().inverse().mult(diff).divideLocal(scale));
             } else {
                 position = startPosition.add(diff);
             }
-            finalPosition = position;
-            toolController.updateSelectedTranslation(position, Vector3f.UNIT_XYZ);
+            move.preview(toolController.snapTranslation(position, Vector3f.UNIT_XYZ));
             updateToolsTransformation();
         }
     }
@@ -184,51 +188,4 @@ public class MoveShortcut extends ShortcutTool {
             cancel();
         }
     }
-    
-    private class MoveUndo extends AbstractUndoableSceneEdit {
-
-        private Spatial spatial;
-        private Vector3f before = new Vector3f(), after = new Vector3f();
-
-        MoveUndo(Spatial spatial, Vector3f before, Vector3f after) {
-            this.spatial = spatial;
-            this.before.set(before);
-            if (after != null) {
-                this.after.set(after);
-            }
-        }
-
-        @Override
-        public void sceneUndo() {
-            spatial.setLocalTranslation(before);
-            RigidBodyControl control = spatial.getControl(RigidBodyControl.class);
-            if (control != null) {
-                control.setPhysicsLocation(spatial.getWorldTranslation());
-            }
-            CharacterControl character = spatial.getControl(CharacterControl.class);
-            if (character != null) {
-                character.setPhysicsLocation(spatial.getWorldTranslation());
-            }
-            //     toolController.selectedSpatialTransformed();
-        }
-
-        @Override
-        public void sceneRedo() {
-            spatial.setLocalTranslation(after);
-            RigidBodyControl control = spatial.getControl(RigidBodyControl.class);
-            if (control != null) {
-                control.setPhysicsLocation(spatial.getWorldTranslation());
-            }
-            CharacterControl character = spatial.getControl(CharacterControl.class);
-            if (character != null) {
-                character.setPhysicsLocation(spatial.getWorldTranslation());
-            }
-            //toolController.selectedSpatialTransformed();
-        }
-
-        public void setAfter(Vector3f after) {
-            this.after.set(after);
-        }
-    }
-
 }

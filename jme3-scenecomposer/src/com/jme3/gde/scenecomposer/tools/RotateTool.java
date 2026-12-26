@@ -6,7 +6,7 @@ package com.jme3.gde.scenecomposer.tools;
 
 import com.jme3.asset.AssetManager;
 import com.jme3.gde.core.sceneexplorer.nodes.JmeNode;
-import com.jme3.gde.core.undoredo.AbstractUndoableSceneEdit;
+
 import com.jme3.gde.scenecomposer.SceneComposerToolController;
 import com.jme3.gde.scenecomposer.SceneEditTool;
 import com.jme3.math.Quaternion;
@@ -24,10 +24,8 @@ import org.openide.util.Lookup;
 public class RotateTool extends SceneEditTool {
 
     private Vector3f pickedMarker;
-    private Quaternion startRotate;
-    private Quaternion startWorldRotate;
-    private Quaternion lastRotate;
     private boolean wasDragging = false;
+    private SelectionTransform transform;
     private PickManager pickManager;
 
     public RotateTool() {
@@ -48,7 +46,10 @@ public class RotateTool extends SceneEditTool {
             setDefaultAxisMarkerColors();
             pickedMarker = null; // mouse released, reset selection
             if (wasDragging) {
-                actionPerformed(new RotateUndo(toolController.getSelectedSpatial(), startRotate, lastRotate));
+                if (transform.changed()) {
+                    transform.sceneRedo();
+                    actionPerformed(transform);
+                }
                 wasDragging = false;
             }
             pickManager.reset();
@@ -70,8 +71,7 @@ public class RotateTool extends SceneEditTool {
                 } else if (pickedMarker.equals(QUAD_YZ)) {
                     pickManager.initiatePick(toolController.getSelectedSpatial(), PickManager.PLANE_YZ, getTransformType(), camera, screenCoord);
                 }
-                startRotate = toolController.getSelectedSpatial().getLocalRotation().clone();
-                startWorldRotate = toolController.getSelectedSpatial().getWorldRotation().clone();
+                transform = toolController.beginTransform();
                 wasDragging = true;
             }
         }
@@ -101,7 +101,10 @@ public class RotateTool extends SceneEditTool {
             pickedMarker = null; // mouse released, reset selection
 
             if (wasDragging) {
-                actionPerformed(new RotateUndo(toolController.getSelectedSpatial(), startRotate, lastRotate));
+                if (transform.changed()) {
+                    transform.sceneRedo();
+                    actionPerformed(transform);
+                }
                 wasDragging = false;
             }
             pickManager.reset();
@@ -111,9 +114,7 @@ public class RotateTool extends SceneEditTool {
             }
 
             if (pickedMarker.equals(QUAD_XY) || pickedMarker.equals(QUAD_XZ) || pickedMarker.equals(QUAD_YZ)) {
-                Quaternion rotation = startRotate.mult(pickManager.getRotation(startWorldRotate.inverse()));
-                toolController.updateSelectedRotation(rotation, pickedMarker);
-                lastRotate = rotation;
+                transform.rotate(pickManager.getRotation(), toolController.angleSnap());
             }
             updateToolsTransformation();
         }
@@ -129,34 +130,11 @@ public class RotateTool extends SceneEditTool {
     private void cancel() {
         if (wasDragging) {
             wasDragging = false;
-            toolController.getSelectedSpatial().setLocalRotation(startRotate);
+            transform.sceneUndo();
             setDefaultAxisMarkerColors();
             pickedMarker = null; // mouse released, reset selection
             pickManager.reset();
         }
     }
 
-    private class RotateUndo extends AbstractUndoableSceneEdit {
-
-        private Spatial spatial;
-        private Quaternion before, after;
-
-        RotateUndo(Spatial spatial, Quaternion before, Quaternion after) {
-            this.spatial = spatial;
-            this.before = before;
-            this.after = after;
-        }
-
-        @Override
-        public void sceneUndo() {
-            spatial.setLocalRotation(before);
-            toolController.selectedSpatialTransformed();
-        }
-
-        @Override
-        public void sceneRedo() {
-            spatial.setLocalRotation(after);
-            toolController.selectedSpatialTransformed();
-        }
-    }
 }
