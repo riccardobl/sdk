@@ -1,0 +1,113 @@
+// The SDK and generated games have independent classpaths. Load WebKit only
+// when the Initializer is selected, using a single module layer per process.
+def fxVersion = '25.0.5.1'
+def platforms = ['linux', 'linux-aarch64', 'mac', 'mac-aarch64', 'win']
+def system = System.getProperty('os.name').toLowerCase(Locale.ROOT)
+def host = system.startsWith('windows') ? 'win' : system.startsWith('mac') ? 'mac' : 'linux'
+if (System.getProperty('os.arch') in ['aarch64', 'arm64']) {
+    host += '-aarch64'
+}
+def targets = providers.gradleProperty('portableInitializer').isPresent() ? platforms : [host]
+def runtime = [:]
+for (String target : (targets + [host]).unique()) {
+    if (!platforms.contains(target)) continue
+    def config = configurations.create('initializerFx_' + target.replace('-', '_')) {
+        canBeConsumed = false
+        transitive = false
+    }
+    for (String part : ['base', 'graphics', 'controls', 'media', 'swing', 'web']) {
+        dependencies.add(config.name, "org.openjfx:javafx-${part}:${fxVersion}:${target}")
+    }
+    runtime[target] = config
+}
+
+def compileView = tasks.register('compileInitializer', JavaCompile) {
+    source fileTree('initializer-webview/src') { include '**/*.java' }
+    classpath = runtime[host] ?: files()
+    modularity.inferModulePath = true
+    destinationDirectory = layout.buildDirectory.dir('initializer/classes')
+    sourceCompatibility = '25'
+    targetCompatibility = '25'
+    options.encoding = 'UTF-8'
+    onlyIf { runtime.containsKey(host) }
+}
+def bridge = tasks.register('initializerBridge', Jar) {
+    dependsOn compileView
+    from(compileView.flatMap { it.destinationDirectory })
+    from('initializer-webview/src') { include '**/*.js' }
+    archiveFileName = 'bridge.jar'
+    destinationDirectory = layout.buildDirectory.dir('initializer')
+    onlyIf { runtime.containsKey(host) }
+}
+tasks.register('copyInitializer', Sync) {
+    into 'jme3-templates/release/initializer'
+    from bridge
+    targets.each { target ->
+        if (runtime.containsKey(target)) {
+            from(runtime[target]) { into target }
+        }
+    }
+}
+tasks.named('buildSdk') { dependsOn 'copyInitializer' }
+
+// Capture a reviewed release of the Initializer. The bridge contains the site and
+// the game template so the wizard never depends on a live web deployment.
+def siteManifest = file('gradle/initializer.sha256')
+def siteDirectory = layout.buildDirectory.dir('initializer/site')
+def sourceDirectory = providers.gradleProperty('initializerDist')
+def offlineBuild = gradle.startParameter.offline
+def snapshot = tasks.register('downloadInitializer') {
+    inputs.file(siteManifest)
+    inputs.property('source', sourceDirectory.orElse('https://start.jmonkeyengine.org/'))
+    outputs.dir(siteDirectory)
+    doLast {
+        def destination = siteDirectory.get().asFile
+        def hashes = [:]
+        siteManifest.eachLine('UTF-8') { line ->
+            def parts = line.trim().split(/\s+/, 2)
+            if (parts.size() != 2 || !(parts[0] ==~ /[a-f0-9]{64}/) ||
+                    !(parts[1] ==~ /(?:assets\/)?[a-zA-Z0-9_-]+\.[a-z]+/)) {
+                throw new GradleException("Invalid entry in ${siteManifest.name}")
+            }
+            hashes[parts[1]] = parts[0]
+        }
+        def verified = { File f, String digest ->
+            f.isFile() && java.security.MessageDigest.getInstance('SHA-256').digest(f.bytes).encodeHex().toString() == digest
+        }
+        hashes.each { path, digest ->
+            def output = new File(destination, path)
+            if (verified(output, digest)) return
+            output.parentFile.mkdirs()
+            def tmp = File.createTempFile('initializer-', '.tmp', output.parentFile)
+            try {
+                if (sourceDirectory.isPresent()) {
+                    tmp.bytes = new File(sourceDirectory.get(), path).bytes
+                } else {
+                    if (offlineBuild) {
+                        throw new GradleException("Missing cached Initializer file $path. Run downloadInitializer online or supply -PinitializerDist=/path/to/dist.")
+                    }
+                    def connection = new URI("https://start.jmonkeyengine.org/$path").toURL().openConnection()
+                    connection.connectTimeout = 15000
+                    connection.readTimeout = 45000
+                    connection.inputStream.withCloseable { input -> tmp.withOutputStream { it << input } }
+                }
+                if (!verified(tmp, digest)) {
+                    throw new GradleException("Initializer checksum mismatch for $path. Check gradle/initializer.sha256 against the deployed release.")
+                }
+                java.nio.file.Files.move(tmp.toPath(), output.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            } finally {
+                tmp.delete()
+            }
+        }
+        destination.eachFileRecurse(groovy.io.FileType.FILES) { file ->
+            if (!hashes.containsKey(destination.toPath().relativize(file.toPath()).toString().replace(File.separator, '/'))) {
+                file.delete()
+            }
+        }
+    }
+}
+bridge.configure {
+    dependsOn snapshot
+    from(siteDirectory) { into 'com/jme3/gde/initializer/site' }
+    from(siteManifest) { into 'com/jme3/gde/initializer' }
+}

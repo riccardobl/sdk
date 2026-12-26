@@ -697,3 +697,5 @@ wrapper {
 
 //jar.dependsOn(buildSdk)
 //clean.dependsOn(cleanSdk)
+
+apply from: 'gradle/initializer.gradle'

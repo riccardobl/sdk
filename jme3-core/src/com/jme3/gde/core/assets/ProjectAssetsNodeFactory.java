@@ -46,18 +46,16 @@ import org.openide.util.Exceptions;
  */
 @SuppressWarnings({"unchecked", "rawtypes"})
 public class ProjectAssetsNodeFactory implements NodeFactory {
-    private Project proj;
 
     // return a new node for the project view if theres an assets folder
     @Override
     public NodeList createNodes(Project project) {
-        this.proj = project;
 
         try {
             ProjectAssetManager item = project.getLookup().lookup(ProjectAssetManager.class);
-            if (item != null) {
+            if (item != null && item.getAssetFolder() != null) {
                 DataObject assetsFolder = DataObject.find(item.getAssetFolder());
-                ProjectAssetsNode nd = new ProjectAssetsNode(item, proj, assetsFolder.getNodeDelegate());
+                ProjectAssetsNode nd = new ProjectAssetsNode(item, project, assetsFolder.getNodeDelegate());
                 return NodeFactorySupport.fixedNodeList(nd);
             }
         } catch (DataObjectNotFoundException ex) {

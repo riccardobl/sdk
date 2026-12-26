@@ -38,8 +38,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.nio.file.Path;
-import java.util.Optional;
+import org.openide.filesystems.FileUtil;
 import java.util.Properties;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -70,8 +69,6 @@ import org.openide.util.lookup.Lookups;
  */
 public class AssetsLookupProvider implements LookupProvider {
     private static final Logger logger = Logger.getLogger(AssetsLookupProvider.class.getName());
-    private Project project;
-    private ProjectOpenedHook openedHook;
     public static final String[] keyList = new String[]{
         "assets.jar.name",
         "assets.folder.name",
@@ -99,46 +96,36 @@ public class AssetsLookupProvider implements LookupProvider {
     @Override
     public Lookup createAdditionalLookup(Lookup lookup) {
         Project prj = lookup.lookup(Project.class);
-        project = prj;
+        if (prj == null) {
+            return Lookup.EMPTY;
+        }
         if (SDKProjectUtils.isGradleProject(prj)) {
-            GradleBaseProject gradle = GradleBaseProject.get(project);
-            
-            // In a new project, Assets project name is returned by NB as "assets"
-            // but when project is reloaded, it is returned as ":assets"
-            Optional<String> assetsProjectName = 
-                    (gradle.getSubProjects().containsKey("assets")) ? Optional.of("assets") : 
-                    (gradle.getSubProjects().containsKey(":assets")) ? Optional.of(":assets") :
-                    Optional.empty();
-            
-            if (assetsProjectName.isPresent()) {
-                logger.log(Level.FINE, "Found assets subproject, extending with ProjectAssetManager");
-                /* Note: The ProjectAssetManager needs the Subproject's Project,
-                 * because otherwise reading assets won't work (as assets is
-                 * not in the scope of the parent project). But it still needs 
-                 * to be added to the Parent Project's Lookup
-                */
-                
-                /* Complicated code to find the relative path, because the 
-                 * assets subproject could be stored in a folder called "foo"
-                 * or "bar" and we still need to locate it correctly
-                */
-                Path assetsPath = gradle.getSubProjects().get(assetsProjectName.get()).toPath();
-                Path parentPath = new File(prj.getProjectDirectory().getPath()).toPath();
-                Path relativePath = parentPath.relativize(assetsPath);
-                try {
-                    Project assetsProj = ProjectManager.getDefault().findProject(
-                        prj.getProjectDirectory().getFileObject(relativePath.toString()));
-                    if (assetsProj != null) {
-                        return Lookups.fixed(new ProjectAssetManager(assetsProj,
-                        "")); // the String is seen relative to the project root
+            FileObject root = prj.getProjectDirectory();
+            // The Initializer uses a Kotlin DSL multi-project build. Its assets must be
+            // available before the Gradle model has finished loading, even when offline.
+            String initializerAssets = "game-assets/src/main/assets";
+            if (root.getFileObject("game-assets/build.gradle.kts") != null
+                    && root.getFileObject(initializerAssets) != null) {
+                return Lookups.fixed(new ProjectAssetManager(prj, initializerAssets));
+            }
+            GradleBaseProject gradle = GradleBaseProject.get(prj);
+            if (gradle != null) {
+                // NetBeans may return a leading colon after reloading the project.
+                var modules = gradle.getSubProjects();
+                File location = modules.getOrDefault("assets", modules.get(":assets"));
+                FileObject folder = location == null ? null : FileUtil.toFileObject(location);
+                if (folder != null && !root.equals(folder)) {
+                    try {
+                        Project assets = ProjectManager.getDefault().findProject(folder);
+                        if (assets != null) {
+                            return Lookups.fixed(new ProjectAssetManager(assets, ""));
+                        }
+                    } catch (IOException ex) {
+                        Exceptions.printStackTrace(ex);
                     }
-                } catch (IOException io) {
-                    Exceptions.printStackTrace(io);
                 }
             }
-            if (!assetsProjectName.isPresent()
-                    && prj.getProjectDirectory().getFileObject("assets") != null) {
-                logger.log(Level.FINE, "Found assets folder, extending with ProjectAssetManager");
+            if (root.getFileObject("assets") != null) {
                 return Lookups.fixed(new ProjectAssetManager(prj, "assets"));
             }
         } else {
@@ -155,7 +142,7 @@ public class AssetsLookupProvider implements LookupProvider {
                     String assetsFolderName = properties.getProperty("assets.folder.name", "assets");
                     if (prj.getProjectDirectory().getFileObject(assetsFolderName) != null) {
                         logger.log(Level.FINE, "Valid jMP project, extending with ProjectAssetManager");
-                        openedHook = genOpenedHook(project);
+                        ProjectOpenedHook openedHook = genOpenedHook(prj);
                         return Lookups.fixed(new ProjectAssetManager(prj, assetsFolderName), openedHook);
                     }
                 } catch (IOException ex) {

@@ -29,12 +29,12 @@ runs:
 
     - name: Build the SDK (with tag)
       if: inputs.tag != ''
-      run: ./gradlew buildSdk -Ptag_name=${{ inputs.tag }}
+      run: ./gradlew buildSdk -PportableInitializer -Ptag_name=${{ inputs.tag }}
       shell: bash
 
     - name: Build the SDK
       if: inputs.tag == ''
-      run: ./gradlew buildSdk
+      run: ./gradlew buildSdk -PportableInitializer
       shell: bash
 
     - name: Override Harness (custom icon)
