@@ -412,12 +412,18 @@ public class SceneEditorController implements NodeListener {
         refreshSelected();
     }
 
-    public void addModel(final SpatialAssetDataObject file, final Vector3f location) {
-        if (selectedSpat == null) {
-            return;
+    static Node modelParent(Spatial selected, Node scene) {
+        Spatial target = selected == null ? scene : selected;
+        // A linked hierarchy is replaced on reload. Add siblings outside the link.
+        while (target instanceof AssetLinkNode) {
+            target = target.getParent();
         }
-        if (selectedSpat instanceof Node) {
-            final Node selected = (Node) selectedSpat;
+        return target instanceof Node node ? node : null;
+    }
+
+    public void addModel(final SpatialAssetDataObject file, final Vector3f location) {
+        final Node selected = modelParent(selectedSpat, jmeRootNode.getLookup().lookup(Node.class));
+        if (selected != null) {
             ProjectAssetManager manager = file.getLookup().lookup(ProjectAssetManager.class);
             if (manager != null) {
                 manager.clearCache();
@@ -463,11 +469,8 @@ public class SceneEditorController implements NodeListener {
     }
 
     public void linkModel(final AssetManager manager, final String assetName, final Vector3f location) {
-        if (selectedSpat == null) {
-            return;
-        }
-        if (selectedSpat instanceof Node) {
-            final Node selected = (Node) ((selectedSpat instanceof AssetLinkNode) ? selectedSpat.getParent() : selectedSpat);
+        final Node selected = modelParent(selectedSpat, jmeRootNode.getLookup().lookup(Node.class));
+        if (selected != null) {
             setNeedsSave(true);
             SceneApplication.getApplication().enqueue(new Callable<Object>() {
 
@@ -518,11 +521,8 @@ public class SceneEditorController implements NodeListener {
     }
 
     public void addModel(final Spatial file, final Vector3f location) {
-        if (selectedSpat == null) {
-            return;
-        }
-        if (selectedSpat instanceof Node) {
-            final Node selected = (Node) selectedSpat;
+        final Node selected = modelParent(selectedSpat, jmeRootNode.getLookup().lookup(Node.class));
+        if (selected != null) {
             setNeedsSave(true);
             SceneApplication.getApplication().enqueue(new Callable<Object>() {
 
