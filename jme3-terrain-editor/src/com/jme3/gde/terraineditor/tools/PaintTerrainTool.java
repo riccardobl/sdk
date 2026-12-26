@@ -38,11 +38,9 @@ import com.jme3.gde.terraineditor.TerrainEditorController;
 import com.jme3.math.ColorRGBA;
 import com.jme3.math.Vector3f;
 import com.jme3.scene.Node;
-import com.jme3.terrain.Terrain;
-import java.util.ArrayList;
-import java.util.List;
-import javax.swing.undo.CannotRedoException;
-import javax.swing.undo.CannotUndoException;
+import com.jme3.texture.Texture;
+import java.util.LinkedHashSet;
+import java.util.Set;
 import org.openide.loaders.DataObject;
 import org.openide.util.Lookup;
 
@@ -53,9 +51,14 @@ import org.openide.util.Lookup;
  */
 public class PaintTerrainTool extends TerrainTool {
 
-    private boolean painting = false; // to check when undo actions need to be set
-    List<PaintTerrainToolAction> actions = new ArrayList<PaintTerrainToolAction>();
-    TerrainEditorController controller; // used to we can flag when alpha maps changed
+    private PaintStroke stroke;
+    private volatile float hardness;
+
+    public void setHardness(float value) {
+        hardness = Math.max(0, Math.min(1, value));
+    }
+    private final Set<Texture> painted = new LinkedHashSet<>();
+    private final TerrainEditorController controller;
 
     public PaintTerrainTool(TerrainEditorController controller) {
         this.controller = controller;
@@ -77,92 +80,50 @@ public class PaintTerrainTool extends TerrainTool {
         if (radius == 0 || weight == 0)
             return;
         
-        if (!painting)
-            painting = true;
-        
-        PaintTerrainToolAction action;
-        if (isPrimary())
-            action = new PaintTerrainToolAction(point, radius, weight, textureIndex);
-        else
-            action = new PaintTerrainToolAction(point, radius, -weight, textureIndex);
-        action.doActionPerformed(rootNode, dataObject, false);
-        actions.add(action);
-        setModified(rootNode, dataObject);
-    }
-    
-    @Override
-    public void actionEnded(AbstractSceneExplorerNode rootNode, DataObject dataObject) {
-        if (painting) {
-            painting = false;
-            
-            if (actions.isEmpty())
-                return;
-            
-            // record undo action
-            List<PaintTerrainToolAction> cloned = new ArrayList<PaintTerrainToolAction>();
-            cloned.addAll(actions);
-            recordUndo(cloned, rootNode, dataObject);
-            actions.clear();
+        if (stroke == null) {
+            stroke = new PaintStroke();
+        }
+        var action = new PaintTerrainToolAction(point, radius, isPrimary() ? weight : -weight, textureIndex);
+        action.setHardness(hardness);
+        action.setStroke(stroke);
+        action.applyTool(rootNode);
+        if (action.paintedTexture() != null) {
+            painted.add(action.paintedTexture());
+            controller.alphaLayerChanged(action.paintedTexture());
         }
     }
 
-    /**
-     * Is it already painting?
-     * If the user releases the mouse outside the window, this can be used to check
-     * if they were painting, and if so, call actionEnded()
-     */
-    public boolean isPainting() {
-        return painting;
+    @Override
+    public void actionEnded(AbstractSceneExplorerNode rootNode, DataObject dataObject) {
+        PaintStroke completed = stroke;
+        stroke = null;
+        if (painted.isEmpty()) {
+            return;
+        }
+        var textures = Set.copyOf(painted);
+        painted.clear();
+        var manager = Lookup.getDefault().lookup(SceneUndoRedoManager.class);
+        if (manager != null) {
+            manager.addEdit(this, new AbstractUndoableSceneEdit() {
+                private void exchange() {
+                    completed.swap();
+                    textures.forEach(controller::alphaLayerChanged);
+                }
+
+                @Override public String getPresentationName() { return "Paint terrain"; }
+                @Override public void sceneUndo() { exchange(); }
+                @Override public void sceneRedo() { exchange(); }
+            });
+        }
     }
-    
+
+    public boolean isPainting() {
+        return stroke != null;
+    }
+
     @Override
     public void addMarkerPrimary(Node parent) {
         super.addMarkerPrimary(parent);
         markerPrimary.getMaterial().setColor("Color", ColorRGBA.Cyan);
-    }
-
-    private void recordUndo(final List<PaintTerrainToolAction> actions, final AbstractSceneExplorerNode rootNode, final DataObject dataObject) {
-        Lookup lookup = Lookup.getDefault() ;
-        SceneUndoRedoManager manager = lookup.lookup(SceneUndoRedoManager.class);
-
-        AbstractUndoableSceneEdit undoer = new AbstractUndoableSceneEdit() {
-
-            @Override
-            public void sceneUndo() throws CannotUndoException {
-                Terrain terrain = null;
-                for (int i=actions.size()-1; i>=0; i--) {
-                    PaintTerrainToolAction a = actions.get(i);
-                    if (terrain == null) 
-                        terrain = a.getTerrain(rootNode.getLookup().lookup(Node.class));
-                    a.doUndoTool(rootNode, terrain);
-                }
-                setModified(rootNode, dataObject);
-            }
-
-            @Override
-            public void sceneRedo() throws CannotRedoException {
-                for (int i=0; i<actions.size(); i++) {
-                    PaintTerrainToolAction a = actions.get(i);
-                    a.applyTool(rootNode);
-                }
-                setModified(rootNode, dataObject);
-            }
-
-        };
-        if (manager != null) // this is a temporary check, it should never be null but occasionally is
-            manager.addEdit(this, undoer);
-    }
-    
-    protected void setModified(final AbstractSceneExplorerNode rootNode, final DataObject dataObject) {
-        controller.alphaLayersChanged();
-        if (dataObject.isModified())
-            return;
-        java.awt.EventQueue.invokeLater(new Runnable() {
-
-            public void run() {
-                dataObject.setModified(true);
-                rootNode.refresh(true);
-            }
-        });
     }
 }

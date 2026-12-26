@@ -76,9 +76,9 @@ public class LevelTerrainToolAction extends AbstractTerrainToolAction {
         if (terrain == null)
             return null;
         Node terrainNode = getTerrainNode(rootNode.getLookup().lookup(Node.class));
-        worldLoc.subtractLocal(terrainNode.getWorldTranslation());
-        levelTerrainLocation.subtractLocal(terrainNode.getWorldTranslation());
-        modifyHeight(terrain, levelTerrainLocation, worldLoc, radius, height, precision, mesh);
+        Vector3f offset = terrainNode.getWorldTranslation();
+        modifyHeight(terrain, levelTerrainLocation.subtract(offset), worldLoc.subtract(offset),
+                radius, height, precision, mesh);
         return terrain;
     }
     

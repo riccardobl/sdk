@@ -51,8 +51,24 @@ public class PaintTerrainToolAction extends AbstractTerrainToolAction {
     
     private Vector3f worldLoc;
     private float radius;
+    private float hardness;
+
+    void setHardness(float hardness) {
+        this.hardness = hardness;
+    }
     private float weight;
     private int selectedTextureIndex;
+    private Texture painted;
+    private PaintStroke stroke = new PaintStroke();
+
+    void setStroke(PaintStroke stroke) {
+        this.stroke = stroke;
+    }
+
+
+    Texture paintedTexture() {
+        return painted;
+    }
     
     public PaintTerrainToolAction() {}
     
@@ -74,8 +90,7 @@ public class PaintTerrainToolAction extends AbstractTerrainToolAction {
         if (terrain == null)
             return null;
         Node terrainNode = getTerrainNode(rootNode.getLookup().lookup(Node.class));
-        worldLoc.subtractLocal(terrainNode.getWorldTranslation());
-        paintTexture(terrain, worldLoc, radius, weight, selectedTextureIndex);
+        paintTexture(terrain, worldLoc.subtract(terrainNode.getWorldTranslation()), radius, weight, selectedTextureIndex);
         return terrain;
     }
     
@@ -83,7 +98,7 @@ public class PaintTerrainToolAction extends AbstractTerrainToolAction {
     protected void doUndoTool(AbstractSceneExplorerNode rootNode, Object undoObject) {
         if (undoObject == null)
             return;
-        paintTexture((Terrain)undoObject, worldLoc, radius, -weight, selectedTextureIndex);
+        stroke.swap();
     }
     
     public void paintTexture(Terrain terrain, Vector3f markerLocation, float toolRadius, float toolWeight, int selectedTextureIndex) {
@@ -92,35 +107,29 @@ public class PaintTerrainToolAction extends AbstractTerrainToolAction {
         
         int alphaIdx = selectedTextureIndex/4; // 4 = rgba = 4 textures
         Texture tex = getAlphaTexture(terrain, alphaIdx);
-        Image image = tex.getImage();
-
-        Vector2f UV = getPointPercentagePosition(terrain, markerLocation);
-
-        // get the radius of the brush in pixel-percent
-        float brushSize = toolRadius/(terrain.getTerrainSize()*((Node)terrain).getWorldScale().x);
-        int texIndex = selectedTextureIndex - ((selectedTextureIndex/4)*4); // selectedTextureIndex/4 is an int floor, do not simplify the equation
-        boolean erase = toolWeight<0;
-        if (erase)
-            toolWeight *= -1;
-
-        doPaintAction(texIndex, image, UV, true, brushSize, erase, toolWeight);
-
+        if (tex == null || tex.getImage() == null) {
+            return;
+        }
+        var scale = ((Node) terrain).getWorldScale();
+        if (scale.x == 0 || scale.z == 0 || toolRadius <= 0 || toolWeight == 0) {
+            return;
+        }
+        painted = tex;
+        float size = terrain.getTerrainSize() - 1;
+        var uv = getPointPercentagePosition(terrain, markerLocation);
+        paint(selectedTextureIndex % 4, tex.getImage(), uv, toolRadius / (size * Math.abs(scale.x)),
+                toolRadius / (size * Math.abs(scale.z)), toolWeight < 0, Math.abs(toolWeight));
         tex.getImage().setUpdateNeeded();
     }
-    
-    public Vector2f getPointPercentagePosition(Terrain terrain, Vector3f worldLoc) {
-        Vector2f uv = new Vector2f(worldLoc.x,-worldLoc.z);
-        float scale = ((Node)terrain).getWorldScale().x;
 
-        // already centered on Terrain's node origin (0,0)
-        //uv.subtractLocal(((Node)terrain).getWorldTranslation().x*scale, ((Node)terrain).getWorldTranslation().z*scale); // center it on 0,0
-        float scaledSize = terrain.getTerrainSize()*scale;
-        uv.addLocal(scaledSize/2, scaledSize/2); // shift the bottom left corner up to 0,0
-        uv.divideLocal(scaledSize); // get the location as a percentage
-        
-        return uv;
+    /** The input is a world-space offset from the center of the terrain. */
+    public Vector2f getPointPercentagePosition(Terrain terrain, Vector3f worldLoc) {
+        var node = (Node) terrain;
+        var local = node.getWorldRotation().inverse().mult(worldLoc).divideLocal(node.getWorldScale());
+        float size = terrain.getTerrainSize() - 1;
+        return new Vector2f(0.5f + local.x / size, 0.5f - local.z / size);
     }
-    
+
     private Texture getAlphaTexture(Terrain terrain, int alphaLayer) {
         if (terrain == null)
             return null;
@@ -139,62 +148,35 @@ public class PaintTerrainToolAction extends AbstractTerrainToolAction {
         return tex;
     }
     
-    /**
-     * Goes through each pixel in the image. At each pixel it looks to see if the UV mouse coordinate is within the
-     * of the brush. If it is in the brush radius, it gets the existing color from that pixel so it can add/subtract to/from it.
-     * Essentially it does a radius check and adds in a fade value. It does this to the color value returned by the
-     * first pixel color query.
-     * Next it sets the color of that pixel. If it was within the radius, the color will change. If it was outside
-     * the radius, then nothing will change, the color will be the same; but it will set it nonetheless. Not efficient.
-     *
-     * If the mouse is being dragged with the button down, then the dragged value should be set to true. This will reduce
-     * the intensity of the brush to 10% of what it should be per spray. Otherwise it goes to 100% opacity within a few pixels.
-     * This makes it work a little more realistically.
-     *
-     * @param image to manipulate
-     * @param uv the world x,z coordinate
-     * @param dragged true if the mouse button is down and it is being dragged, use to reduce brush intensity
-     * @param radius in percentage so it can be translated to the image dimensions
-     * @param erase true if the tool should remove the paint instead of add it
-     * @param fadeFalloff the percentage of the radius when the paint begins to start fading
-     */
-    protected void doPaintAction(int texIndex, Image image, Vector2f uv, boolean dragged, float radius, boolean erase, float fadeFalloff){
-        Vector2f texuv = new Vector2f();
-        ColorRGBA color = ColorRGBA.Black;
-        
-        float width = image.getWidth();
-        float height = image.getHeight();
+    protected void doPaintAction(int channel, Image image, Vector2f uv, boolean dragged, float radius,
+            boolean erase, float weight) {
+        paint(channel, image, uv, radius, radius, erase, weight);
+    }
 
-        int minx = (int) Math.max(0, (uv.x*width - radius*width)); // convert percents to pixels to limit how much we iterate
-        int maxx = (int) Math.min(width,(uv.x*width + radius*width));
-        int miny = (int) Math.max(0,(uv.y*height - radius*height));
-        int maxy = (int) Math.min(height,(uv.y*height + radius*height));
-
-        float radiusSquared = radius*radius;
-        float radiusFalloff = radiusSquared*fadeFalloff;
-        // go through each pixel, in the radius of the tool, in the image
-        for (int y = miny; y < maxy; y++){
-            for (int x = minx; x < maxx; x++){
-                
-                texuv.set((float)x / width, (float)y / height);// gets the position in percentage so it can compare with the mouse UV coordinate
-
-                float dist = texuv.distanceSquared(uv);
-                if (dist < radiusSquared ) { // if the pixel is within the distance of the radius, set a color (distance times intensity)
-                    manipulatePixel(image, x, y, color, false); // gets the color at that location (false means don't write to the buffer)
-
-                    // calculate the fade falloff intensity
-                    float intensity = (1.0f-(dist/radiusSquared))*fadeFalloff;
-                    /*if (dist > radiusFalloff) {
-                        float dr = radius - radiusFalloff; // falloff to radius length
-                        float d2 = dist - radiusFalloff; // dist minus falloff
-                        d2 = d2/dr; // dist percentage of falloff length
-                        intensity = 1-d2; // fade out more the farther away it is
-                    }*/
-                    
-                    
-                    //if (dragged)
-                    //	intensity = intensity*0.1f; // magical divide it by 10 to reduce its intensity when mouse is dragged
-
+    void paint(int texIndex, Image image, Vector2f uv, float radiusX, float radiusY, boolean erase, float weight) {
+        ColorRGBA color = new ColorRGBA();
+        int width = image.getWidth();
+        int height = image.getHeight();
+        int minx = Math.max(0, (int) ((uv.x - radiusX) * width));
+        int maxx = Math.min(width, (int) Math.ceil((uv.x + radiusX) * width));
+        int miny = Math.max(0, (int) ((uv.y - radiusY) * height));
+        int maxy = Math.min(height, (int) Math.ceil((uv.y + radiusY) * height));
+        if (minx >= maxx || miny >= maxy) {
+            return;
+        }
+        if (image.getFormat() != Image.Format.ABGR8 && image.getFormat() != Image.Format.RGBA8) {
+            throw new IllegalArgumentException("Painting requires an ABGR8 or RGBA8 alpha map.");
+        }
+        stroke.capture(image, minx, miny, maxx, maxy);
+        float core = hardness * hardness;
+        for (int y = miny; y < maxy; y++) {
+            float dy = ((float) y / height - uv.y) / radiusY;
+            for (int x = minx; x < maxx; x++) {
+                float dx = ((float) x / width - uv.x) / radiusX;
+                float distance = dx * dx + dy * dy;
+                if (distance < 1f) {
+                    manipulatePixel(image, x, y, color, false);
+                    float intensity = distance <= core ? weight : weight * (1f - distance) / (1f - core);
                     if (erase) {
                         switch (texIndex) {
                             case 0:

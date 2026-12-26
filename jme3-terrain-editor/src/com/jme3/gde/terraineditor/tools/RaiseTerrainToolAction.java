@@ -71,8 +71,7 @@ public class RaiseTerrainToolAction extends AbstractTerrainToolAction {
         if (terrain == null)
             return null;
         Node terrainNode = getTerrainNode(rootNode.getLookup().lookup(Node.class));
-        worldLoc.subtractLocal(terrainNode.getWorldTranslation());
-        modifyHeight(terrain, worldLoc, radius, height, mesh);
+        modifyHeight(terrain, worldLoc.subtract(terrainNode.getWorldTranslation()), radius, height, mesh);
         return terrain;
     }
     
@@ -80,7 +79,8 @@ public class RaiseTerrainToolAction extends AbstractTerrainToolAction {
     protected void doUndoTool(AbstractSceneExplorerNode rootNode, Object undoObject) {
         if (undoObject == null)
             return;
-        modifyHeight((Terrain)undoObject, worldLoc, radius, -height, mesh);
+        var offset = worldLoc.subtract(((Node) undoObject).getWorldTranslation());
+        modifyHeight((Terrain) undoObject, offset, radius, -height, mesh);
     }
 
     private void modifyHeight(Terrain terrain, Vector3f worldLoc, float radius, float heightDir, Meshes mesh) {

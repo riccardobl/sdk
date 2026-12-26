@@ -76,10 +76,9 @@ public class SlopeTerrainToolAction extends AbstractTerrainToolAction {
         if (terrain == null)
             return null;
         Node terrainNode = getTerrainNode(rootNode.getLookup().lookup(Node.class));
-        point1.subtractLocal(terrainNode.getWorldTranslation());
-        point2.subtractLocal(terrainNode.getWorldTranslation());
-        current.subtractLocal(terrainNode.getWorldTranslation());
-        modifyHeight(terrain, point1, point2, current, radius, weight, precise, lock, mesh);
+        Vector3f offset = terrainNode.getWorldTranslation();
+        modifyHeight(terrain, point1.subtract(offset), point2.subtract(offset), current.subtract(offset),
+                radius, weight, precise, lock, mesh);
 
         return terrain;
     }

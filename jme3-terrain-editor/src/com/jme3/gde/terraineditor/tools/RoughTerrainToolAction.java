@@ -78,8 +78,7 @@ public class RoughTerrainToolAction extends AbstractTerrainToolAction {
         if (terrain == null)
             return null;
         Node terrainNode = getTerrainNode(rootNode.getLookup().lookup(Node.class));
-        worldLoc.subtractLocal(terrainNode.getWorldTranslation());
-        roughen(terrain, radius, weight, params);
+        roughen(terrain, worldLoc.subtract(terrainNode.getWorldTranslation()), radius, weight, params);
         return terrain;
     }
     
@@ -92,7 +91,7 @@ public class RoughTerrainToolAction extends AbstractTerrainToolAction {
         resetHeight((Terrain)undoObject, undoLocs, undoHeights);
     }
     
-    private void roughen(Terrain terrain, float radius, float weight, RoughExtraToolParams params) {
+    private void roughen(Terrain terrain, Vector3f worldLoc, float radius, float weight, RoughExtraToolParams params) {
         Basis fractalFilter = createFractalGenerator(params, weight);
         
         List<Vector2f> locs = new ArrayList<Vector2f>();

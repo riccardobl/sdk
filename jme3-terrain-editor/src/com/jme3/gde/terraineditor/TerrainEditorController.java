@@ -53,18 +53,11 @@ import com.jme3.texture.Texture;
 import com.jme3.texture.Texture.WrapMode;
 import com.jme3.util.SkyFactory;
 import com.jme3.util.SkyFactory.EnvMapType;
-import java.awt.image.BufferedImage;
 import java.beans.PropertyChangeEvent;
-import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
-import javax.imageio.ImageIO;
-import javax.imageio.stream.FileImageOutputStream;
-import javax.imageio.stream.ImageOutputStream;
-import jme3tools.converters.ImageToAwt;
-import org.openide.cookies.SaveCookie;
 import org.openide.filesystems.FileObject;
 import org.openide.loaders.DataObject;
 import org.openide.nodes.NodeEvent;
@@ -95,36 +88,12 @@ public class TerrainEditorController implements NodeListener {
     protected final int MAX_DIFFUSE = 12;
     protected final int MAX_TEXTURES = 16 - NUM_ALPHA_TEXTURES; // 16 max (diffuse and normal), minus the ones we are reserving
 
-    private boolean alphaLayersChanged = false;
-
-    class TerrainSaveCookie implements SaveCookie {
-
-        JmeSpatial rootNode;
-
-        @Override
-        public void save() throws IOException {
-
-            SceneApplication.getApplication().enqueue(() -> {
-                if (alphaLayersChanged) {
-                    doSaveAlphaImages();
-                }
-                currentFileObject.saveAsset();
-                alphaLayersChanged = false;
-                return null;
-            });
-        }
-    }
-    private final TerrainSaveCookie terrainSaveCookie = new TerrainSaveCookie();
-
     public TerrainEditorController(JmeSpatial jmeRootNode,
             AssetDataObject currentFileObject,
             TerrainEditorTopComponent topComponent) {
         this.jmeRootNode = jmeRootNode;
         rootNode = this.jmeRootNode.getLookup().lookup(Node.class);
         this.currentFileObject = currentFileObject;
-        //this.content = content;
-        terrainSaveCookie.rootNode = jmeRootNode;
-        this.currentFileObject.setSaveCookie(terrainSaveCookie);
         this.topComponent = topComponent;
         this.jmeRootNode.addNodeListener(this);
     }
@@ -215,10 +184,15 @@ public class TerrainEditorController implements NodeListener {
     /**
      * Painting happened and the alpha maps need saving.
      */
-    public void alphaLayersChanged() {
-        //if (!alphaLayersChanged)
-        //    content.add(terrainSaveCookie);
-        alphaLayersChanged = true;
+    public void alphaLayerChanged(Texture texture) {
+        ProjectAssetManager manager = currentFileObject.getLookup().lookup(ProjectAssetManager.class);
+        // Keep only the edited texture and its own project alive across editor switches.
+        currentFileObject.saveWithAsset(texture, () -> {
+            if (manager == null || manager.getAssetFolder() == null) {
+                throw new IOException("Cannot find the terrain's asset folder.");
+            }
+            TerrainAlphaMap.write(java.nio.file.Path.of(manager.getAssetFolderName()), texture);
+        });
     }
 
     /**
@@ -311,6 +285,8 @@ public class TerrainEditorController implements NodeListener {
     }
 
     public void cleanup() {
+        setSelectedSpat(null);
+        jmeRootNode.removeNodeListener(this);
         terrainNode = null;
         rootNode = null;
     }
@@ -552,11 +528,14 @@ public class TerrainEditorController implements NodeListener {
         int texIndex = selectedTextureIndex - ((selectedTextureIndex / 4) * 4); // selectedTextureIndex/4 is an int floor
         //selectedTextureIndex - (alphaIdx * 4)
         Texture tex = doGetAlphaTexture(terrain, alphaIdx);
+        if (tex == null) {
+            return;
+        }
         Image image = tex.getImage();
 
         PaintTerrainToolAction paint = new PaintTerrainToolAction();
 
-        ColorRGBA color = ColorRGBA.Black;
+        ColorRGBA color = new ColorRGBA();
         for (int y = 0; y < image.getHeight(); y++) {
             for (int x = 0; x < image.getWidth(); x++) {
 
@@ -583,8 +562,7 @@ public class TerrainEditorController implements NodeListener {
         }
         image.getData(0).rewind();
         tex.getImage().setUpdateNeeded();
-        setNeedsSave(true);
-        alphaLayersChanged();
+        alphaLayerChanged(tex);
     }
 
     /**
@@ -706,79 +684,6 @@ public class TerrainEditorController implements NodeListener {
         }
 
         return null; // if failed
-    }
-
-    /**
-     * Save the terrain's alpha maps to disk, in the Textures/terrain-alpha/
-     * directory
-     *
-     * @throws IOException
-     */
-    private synchronized void doSaveAlphaImages() {
-
-        terrainNode = null;
-        // re-look it up
-        Terrain terrain = (Terrain) getTerrain(rootNode);
-
-        AssetManager manager = SceneApplication.getApplication().getAssetManager();
-        String assetFolder = null;
-        if (manager != null && manager instanceof ProjectAssetManager) {
-            assetFolder = ((ProjectAssetManager) manager).getAssetFolderName();
-        }
-        if (assetFolder == null) {
-            throw new IllegalStateException("AssetManager was not a ProjectAssetManager. Could not locate image save directories.");
-        }
-
-        Texture alpha1 = doGetAlphaTexture(terrain, 0);
-        BufferedImage bi1 = ImageToAwt.convert(alpha1.getImage(), false, true, 0);
-        File imageFile1 = new File(assetFolder + "/" + alpha1.getKey().getName());
-        Texture alpha2 = doGetAlphaTexture(terrain, 1);
-        BufferedImage bi2 = ImageToAwt.convert(alpha2.getImage(), false, true, 0);
-        File imageFile2 = new File(assetFolder + "/" + alpha2.getKey().getName());
-        Texture alpha3 = doGetAlphaTexture(terrain, 2);
-        BufferedImage bi3 = ImageToAwt.convert(alpha3.getImage(), false, true, 0);
-        File imageFile3 = new File(assetFolder + "/" + alpha3.getKey().getName());
-
-        ImageOutputStream ios1 = null;
-        ImageOutputStream ios2 = null;
-        ImageOutputStream ios3 = null;
-        try {
-            ios1 = new FileImageOutputStream(imageFile1);
-            ios2 = new FileImageOutputStream(imageFile2);
-            ios3 = new FileImageOutputStream(imageFile3);
-            ImageIO.write(bi1, "png", ios1);
-            ImageIO.write(bi2, "png", imageFile2);
-            ImageIO.write(bi3, "png", imageFile3);
-        } catch (IOException ex) {
-            System.out.println("Failed saving alphamaps");
-            System.out.println("    " + imageFile1);
-            System.out.println("    " + imageFile2);
-            System.out.println("    " + imageFile3);
-            Exceptions.printStackTrace(ex);
-        } finally {
-            try {
-                if (ios1 != null) {
-                    ios1.close();
-                }
-            } catch (IOException ex) {
-                Exceptions.printStackTrace(ex);
-            }
-            try {
-                if (ios2 != null) {
-                    ios2.close();
-                }
-            } catch (IOException ex) {
-                Exceptions.printStackTrace(ex);
-            }
-            try {
-                if (ios3 != null) {
-                    ios3.close();
-                }
-            } catch (IOException ex) {
-                Exceptions.printStackTrace(ex);
-            }
-        }
-
     }
 
     /**

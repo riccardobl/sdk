@@ -72,8 +72,7 @@ public class SmoothTerrainToolAction extends AbstractTerrainToolAction {
         if (terrain == null)
             return null;
         Node terrainNode = getTerrainNode(rootNode.getLookup().lookup(Node.class));
-        worldLoc.subtractLocal(terrainNode.getWorldTranslation());
-        modifyHeight(terrain, worldLoc, radius, height, mesh);
+        modifyHeight(terrain, worldLoc.subtract(terrainNode.getWorldTranslation()), radius, height, mesh);
         return terrain;
     }
     

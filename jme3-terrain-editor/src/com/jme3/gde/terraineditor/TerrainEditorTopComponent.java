@@ -124,8 +124,30 @@ public final class TerrainEditorTopComponent extends TopComponent implements Sce
     
     //private InstanceContent content;
 
+    private float brushHardness;
+    private PaintTerrainTool paintTool;
+
+    private void configureBrush() {
+        var menu = new javax.swing.JPopupMenu();
+        var group = new javax.swing.ButtonGroup();
+        for (int percent : new int[]{0, 25, 50, 75, 100}) {
+            var item = new javax.swing.JRadioButtonMenuItem("Hardness " + percent + "%", percent == 0);
+            item.addActionListener(event -> {
+                brushHardness = percent / 100f;
+                if (paintTool != null) {
+                    paintTool.setHardness(brushHardness);
+                }
+            });
+            group.add(item);
+            menu.add(item);
+        }
+        paintButton.setComponentPopupMenu(menu);
+        paintButton.setToolTipText("Paint texture. Right-click for brush hardness.");
+    }
+
     public TerrainEditorTopComponent() {
         initComponents();
+        configureBrush();
         setName(NbBundle.getMessage(TerrainEditorTopComponent.class, "CTL_TerrainEditorTopComponent"));
         setToolTipText(NbBundle.getMessage(TerrainEditorTopComponent.class, "HINT_TerrainEditorTopComponent"));
         //content = new InstanceContent();
@@ -739,6 +761,8 @@ public final class TerrainEditorTopComponent extends TopComponent implements Sce
     private void paintButtonActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_paintButtonActionPerformed
         if (paintButton.isSelected()) {
             PaintTerrainTool tool = new PaintTerrainTool(editorController);
+            paintTool = tool;
+            paintTool.setHardness(brushHardness);
             toolController.setTerrainEditButtonState(tool);
             setHintText(tool);
         } else {
@@ -1416,6 +1440,7 @@ public final class TerrainEditorTopComponent extends TopComponent implements Sce
         }
         if (editorController != null) {
             editorController.cleanup();
+            paintTool = null;
             editorController = null;
         }
         setActivatedNodes(new org.openide.nodes.Node[]{});
