@@ -427,7 +427,7 @@ public abstract class AbstractCameraController extends AbstractAppState implemen
     public void onMouseButtonEvent(MouseButtonEvent mbe) {
         //on a click release we request the focus for the top component
         //this allow netbeans to catch keyEvents and trigger actions according to keymapping
-        if ("true".equals(NbPreferences.forModule(Installer.class).get("use_lwjgl_canvas", "false"))) {
+        if (SceneApplication.getApplication().isUsingCanvas()) {
             if (mbe.isReleased()) {
                 java.awt.EventQueue.invokeLater(new Runnable() {
 

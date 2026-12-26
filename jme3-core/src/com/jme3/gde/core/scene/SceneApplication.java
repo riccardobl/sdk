@@ -59,7 +59,7 @@ import com.jme3.scene.Spatial.CullHint;
 import com.jme3.system.AppSettings;
 import com.jme3.system.JmeCanvasContext;
 import com.jme3.system.awt.AwtPanel;
-import com.jme3.system.awt.AwtPanelsContext;
+import com.jme3.gde.core.baselibs.EditorPanelsContext;
 import com.jme3.system.awt.PaintMode;
 import com.jme3.util.SkyFactory;
 import java.awt.Component;
@@ -140,14 +140,14 @@ public class SceneApplication extends LegacyApplication implements LookupProvide
 
     public SceneApplication() {
         Logger.getLogger("com.jme3").addHandler(logHandler);
-        useCanvas = "true".equals(NbPreferences.forModule(Installer.class).get("use_lwjgl_canvas", "false"));
+        useCanvas = !EditorPanelsContext.isMac() && "true".equals(NbPreferences.forModule(Installer.class).get("use_lwjgl_canvas", "false"));
         Logger.getLogger("com.jme3.renderer.opengl.TextureUtil").setLevel(Level.SEVERE);
         try {
             AppSettings newSetting = new AppSettings(true);
             newSetting.setFrameRate(30);
             newSetting.setGammaCorrection(true);
             if (!useCanvas) {
-                newSetting.setCustomRenderer(AwtPanelsContext.class);
+                newSetting.setCustomRenderer(EditorPanelsContext.class);
             }
             setSettings(newSetting);
 
@@ -169,24 +169,21 @@ public class SceneApplication extends LegacyApplication implements LookupProvide
         }
     }
 
+    public boolean isUsingCanvas() {
+        return useCanvas;
+    }
+
     public Component getMainPanel() {
         if (useCanvas) {
             return ((JmeCanvasContext) getContext()).getCanvas();
         } else {
             if (panel == null) {
-                panel = ((AwtPanelsContext) getContext()).createPanel(PaintMode.Accelerated, true);
-                ((AwtPanelsContext) getContext()).setInputSource(panel);
-                attachPanel();
+                panel = new AwtPanel(PaintMode.Accelerated, true);
+                enqueue(() -> ((EditorPanelsContext) getContext()).attachMainPanel(
+                        panel, viewPort, overlayView, guiViewPort));
             }
             return panel;
         }
-    }
-
-    private void attachPanel() {
-        enqueue(() -> {
-            panel.attachTo(true, viewPort, overlayView, guiViewPort);
-            return null;
-        });
     }
 
     public ViewPort getOverlayView() {

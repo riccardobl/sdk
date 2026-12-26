@@ -96,7 +96,9 @@ final class OpenGLPanel extends javax.swing.JPanel {
     }// </editor-fold>//GEN-END:initComponents
 
     void load() {
-        chkHeavyweightCanvas.setSelected("true".equals(NbPreferences.forModule(Installer.class).get("use_lwjgl_canvas", "false")));
+        boolean canvasSupported = !com.jme3.gde.core.baselibs.EditorPanelsContext.isMac();
+        chkHeavyweightCanvas.setEnabled(canvasSupported);
+        chkHeavyweightCanvas.setSelected(canvasSupported && NbPreferences.forModule(Installer.class).getBoolean("use_lwjgl_canvas", false));
     }
 
     void store() {

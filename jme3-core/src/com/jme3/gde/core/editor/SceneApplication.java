@@ -6,9 +6,8 @@ import com.jme3.renderer.ViewPort;
 import com.jme3.scene.Node;
 import com.jme3.system.AppSettings;
 import com.jme3.system.awt.AwtPanel;
-import com.jme3.system.awt.AwtPanelsContext;
+import com.jme3.gde.core.baselibs.EditorPanelsContext;
 import com.jme3.system.awt.PaintMode;
-import java.util.concurrent.Callable;
 
 /**
  *
@@ -24,11 +23,7 @@ public class SceneApplication extends SimpleApplication {
         super(new StatsAppState());
         AppSettings newSetting = new AppSettings(true);
         newSetting.setFrameRate(30);
-        if (System.getProperty("os.name").toLowerCase().contains("mac")) {
-            // On Mac we need to enforce the 3.2 core profile or we have 2.0 only
-            newSetting.setRenderer(AppSettings.LWJGL_OPENGL32);
-        }
-        newSetting.setCustomRenderer(AwtPanelsContext.class);
+        newSetting.setCustomRenderer(EditorPanelsContext.class);
         setSettings(newSetting);
         setPauseOnLostFocus(false);
         setShowSettings(false);
@@ -36,21 +31,10 @@ public class SceneApplication extends SimpleApplication {
 
     public AwtPanel getPanel() {
         if (panel == null) {
-             panel = ((AwtPanelsContext) getContext()).createPanel(PaintMode.Accelerated);
-            ((AwtPanelsContext) getContext()).setInputSource(panel);
-            attachPanel();
+            panel = new AwtPanel(PaintMode.Accelerated);
+            enqueue(() -> ((EditorPanelsContext) getContext()).attachMainPanel(panel, viewPort, guiViewPort));
         }
         return panel;
-    }
-
-    private void attachPanel() {
-        enqueue(new Callable() {
-            @Override
-            public Object call() throws Exception {
-                panel.attachTo(true, viewPort, /*overlayView, */guiViewPort);
-                return null;
-            }
-        });
     }
 
     @Override

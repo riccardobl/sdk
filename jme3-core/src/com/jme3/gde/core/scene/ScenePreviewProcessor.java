@@ -46,8 +46,8 @@ import com.jme3.texture.FrameBuffer;
 import com.jme3.texture.Image.Format;
 import com.jme3.util.BufferUtils;
 import java.awt.image.BufferedImage;
-import java.awt.image.DataBufferByte;
-import java.awt.image.WritableRaster;
+import java.awt.image.DataBufferInt;
+import java.nio.ByteOrder;
 import java.nio.ByteBuffer;
 import java.util.concurrent.ConcurrentLinkedQueue;
 
@@ -57,9 +57,8 @@ import java.util.concurrent.ConcurrentLinkedQueue;
  */
 public class ScenePreviewProcessor implements SceneProcessor {
 
-    private static int width = 120, height = 120;
+    private int width = 120, height = 120;
     private ByteBuffer cpuBuf = BufferUtils.createByteBuffer(width * height * 4);
-    private byte[] cpuArray = new byte[width * height * 4];
     protected Node previewNode = new Node("Preview Node");
     protected JmeSpatial previewSpat = null;
     private FrameBuffer offBuffer;
@@ -104,7 +103,9 @@ public class ScenePreviewProcessor implements SceneProcessor {
         }
 
         cpuBuf = BufferUtils.createByteBuffer(width * height * 4);
-        cpuArray = new byte[width * height * 4];
+        if (offBuffer != null) {
+            offBuffer.dispose();
+        }
 
         // create offscreen framebuffer        
         offBuffer = new FrameBuffer(width, height, 0);
@@ -180,29 +181,15 @@ public class ScenePreviewProcessor implements SceneProcessor {
             cpuBuf.clear();
             SceneApplication.getApplication().getRenderer().readFrameBufferWithFormat(offBuffer, cpuBuf, Format.BGRA8);
 
-            // copy native memory to java memory
+            // BGRA bytes read as little-endian ints are already ARGB.
+            // Copy complete rows, reversing GL's bottom-up scan order.
+            BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
+            int[] pixels = ((DataBufferInt) image.getRaster().getDataBuffer()).getData();
             cpuBuf.clear();
-            cpuBuf.get(cpuArray);
-            cpuBuf.clear();
-
-            // flip the components the way AWT likes them
-            for (int i = 0; i < width * height * 4; i += 4) {
-                byte b = cpuArray[i + 0];
-                byte g = cpuArray[i + 1];
-                byte r = cpuArray[i + 2];
-                byte a = cpuArray[i + 3];
-                
-                cpuArray[i + 0] = a;
-                cpuArray[i + 1] = b;
-                cpuArray[i + 2] = g;
-                cpuArray[i + 3] = r;
+            var rows = cpuBuf.order(ByteOrder.LITTLE_ENDIAN).asIntBuffer();
+            for (int row = height - 1; row >= 0; row--) {
+                rows.get(pixels, row * width, width);
             }
-
-            BufferedImage image = new BufferedImage(width, height,
-                    BufferedImage.TYPE_4BYTE_ABGR);
-            WritableRaster wr = image.getRaster();
-            DataBufferByte db = (DataBufferByte) wr.getDataBuffer();
-            System.arraycopy(cpuArray, 0, db.getData(), 0, cpuArray.length);
 
             currentPreviewRequest.setImage(image);
             previewNode.detachAllChildren();

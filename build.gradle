@@ -219,7 +219,7 @@ tasks.register('createBaseXml') {
         }
 
         // collect base packages
-        def packages = []
+        def packages = ['com.jme3.gde.core.baselibs']
         jmeJarFiles.each { jarFile ->
             ZipFile file = new ZipFile(jarFile)
             file.entries().each { entry ->
