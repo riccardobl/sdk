@@ -57,7 +57,7 @@ import java.util.stream.Stream;
  */
 public class CachedOptionsContainer {
 
-    private static CachedOptionsContainer instance;
+    private static volatile CachedOptionsContainer instance;
 
     private static final Logger logger = Logger.getLogger(CachedOptionsContainer.class.getName());
 
@@ -70,7 +70,7 @@ public class CachedOptionsContainer {
             })
     );
 
-    private List<LibraryVersion> jmeVersions;
+    private volatile List<LibraryVersion> jmeVersions = List.of(JMEVersion.values());
     private List<TemplateLibrary> additionalLibraries;
     private List<TemplateLibrary> guiLibraries;
     private List<TemplateLibrary> networkingLibraries;
@@ -94,7 +94,7 @@ public class CachedOptionsContainer {
     private void initialize() {
         MavenVersionChecker mavenVersionChecker = new MavenApiVersionChecker();
 
-        jmeVersions = initVersions(mavenVersionChecker,
+        initVersions(mavenVersionChecker,
                 MavenArtifact.JME_GROUP_ID,
                 JMEVersion.JME_ARTIFACT_ID,
                 (jmeVersion) -> {
@@ -122,7 +122,7 @@ public class CachedOptionsContainer {
     private static TemplateLibrary createTemplateLibrary(TemplateLibrary templateLibrary, final MavenVersionChecker mavenVersionChecker) {
         return new TemplateLibrary() {
 
-            private VersionInfo version;
+            private volatile VersionInfo version;
 
             {
                 if (templateLibrary.getGroupId() != null && templateLibrary.getArtifactId() != null) {
@@ -240,9 +240,8 @@ public class CachedOptionsContainer {
      * triggers if Maven version check is successful
      * @param defaultPatchNotes for versions from Maven API, we don't get their
      * release notes. Supply default patch notes
-     * @return returns a listing of hard coded versions immediately
      */
-    private static List<LibraryVersion> initVersions(MavenVersionChecker mavenVersionChecker, String groupId,
+    private static void initVersions(MavenVersionChecker mavenVersionChecker, String groupId,
             String artifactId, Predicate<VersionInfo> versionFilter,
             LibraryVersion[] versions, Consumer<List<LibraryVersion>> completedVersionsConsumer,
             String defaultPatchNotes) {
@@ -257,8 +256,6 @@ public class CachedOptionsContainer {
 
             initVersionList(result, versionFilter, versions, groupId, artifactId, completedVersionsConsumer, defaultPatchNotes);
         });
-
-        return Collections.unmodifiableList(Arrays.asList(versions));
     }
 
     private static void initVersionList(List<String> result, Predicate<VersionInfo> versionFilter,

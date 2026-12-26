@@ -31,110 +31,74 @@
  */
 package com.jme3.gde.templates.utils.mavensearch;
 
-import com.google.gson.Gson;
-import com.google.gson.GsonBuilder;
-import com.google.gson.JsonDeserializer;
-import com.jme3.gde.templates.utils.mavensearch.models.SearchResult;
-import java.io.UnsupportedEncodingException;
+import java.io.StringReader;
 import java.net.URI;
-import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse.BodyHandlers;
-import java.nio.charset.StandardCharsets;
-import java.time.Instant;
-import java.util.HashMap;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutionException;
-import java.util.stream.Collectors;
-import static java.util.stream.Collectors.joining;
+import javax.xml.XMLConstants;
+import javax.xml.parsers.DocumentBuilderFactory;
+import org.xml.sax.InputSource;
 
-/**
- * Checks versions from the Maven Search API
- */
+/** Reads the metadata Maven Central publishes with each artifact. */
 public class MavenApiVersionChecker implements MavenVersionChecker {
 
-    private static final String API_URL = "https://search.maven.org/solrsearch/select";
-
-    private static final Gson GSON;
-
-    static {
-        JsonDeserializer<Instant> instantDeserializer = (jSon, typeOfT, context) -> jSon == null ? null : Instant.ofEpochMilli(jSon.getAsLong());
-
-        GSON = new GsonBuilder()
-                .registerTypeAdapter(Instant.class, instantDeserializer).create();
-    }
+    private static final HttpClient CLIENT = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(5)).build();
 
     @Override
     public CompletableFuture<List<String>> getAllVersions(String groupId, String artifactId) {
-        Map<String, String> queryParams = new HashMap<>();
-        queryParams.put("q", String.format("g:%s AND a:%s", groupId, artifactId));
-        queryParams.put("core", "gav");
-        queryParams.put("rows", "50");
-        queryParams.put("wt", "json");
-
-        try {
-            return callApi(queryParams, SearchResult.class).thenApply((result) -> {
-                if (result == null || result.response.docs.isEmpty()) {
-                    return null;
-                }
-
-                return result.response.docs.stream().map((doc) -> doc.v).collect(Collectors.toList());
-            });
-        } catch (InterruptedException | ExecutionException ex) {
-            throw new MavenVersionCheckException("Failed to get version info!", ex);
-        }
+        return fetch(groupId, artifactId).thenApply(Metadata::versions);
     }
 
     @Override
     public CompletableFuture<String> getLatestVersion(String groupId, String artifactId) {
-        Map<String, String> queryParams = new HashMap<>();
-        queryParams.put("q", String.format("g:%s AND a:%s", groupId, artifactId));
-        queryParams.put("wt", "json");
+        return fetch(groupId, artifactId).thenApply(Metadata::release);
+    }
 
+    private CompletableFuture<Metadata> fetch(String groupId, String artifactId) {
+        URI uri = URI.create("https://repo.maven.apache.org/maven2/"
+                + groupId.replace('.', '/') + "/" + artifactId + "/maven-metadata.xml");
+        HttpRequest request = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(10)).build();
+        return CLIENT.sendAsync(request, BodyHandlers.ofString()).thenApply(response -> {
+            if (response.statusCode() != 200) {
+                throw new MavenVersionCheckException(uri + " returned HTTP " + response.statusCode());
+            }
+            return parse(response.body());
+        });
+    }
+
+    record Metadata(List<String> versions, String release) {}
+
+    static Metadata parse(String xml) {
         try {
-            return callApi(queryParams, SearchResult.class).thenApply((result) -> {
-                if (result == null || result.response.docs.isEmpty()) {
-                    return null;
+            var factory = DocumentBuilderFactory.newInstance();
+            factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+            factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+            factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
+            var doc = factory.newDocumentBuilder().parse(new InputSource(new StringReader(xml)));
+            var versions = new ArrayList<String>();
+            var nodes = doc.getElementsByTagName("version");
+            for (int i = 0; i < nodes.getLength(); i++) {
+                String value = nodes.item(i).getTextContent().strip();
+                if (!value.isEmpty()) {
+                    versions.add(value);
                 }
-
-                return result.response.docs.get(0).latestVersion;
-            });
-        } catch (InterruptedException | ExecutionException ex) {
-            throw new MavenVersionCheckException("Failed to get latest version info!", ex);
+            }
+            Collections.reverse(versions);
+            var release = doc.getElementsByTagName("release").item(0);
+            String latest = release == null ? null : release.getTextContent().strip();
+            if (latest == null || latest.isBlank()) {
+                latest = versions.isEmpty() ? null : versions.getFirst();
+            }
+            return new Metadata(List.copyOf(versions), latest);
+        } catch (Exception ex) {
+            throw new MavenVersionCheckException("Invalid Maven metadata", ex);
         }
     }
-
-    private static <T> CompletableFuture<T> callApi(Map<String, String> queryParams, Class<T> clazz) throws InterruptedException, ExecutionException {
-        String encodedURL = queryParams.keySet().stream()
-                .map(key -> key + "=" + encodeValue(queryParams.get(key)))
-                .collect(joining("&", API_URL + "?", ""));
-
-        HttpClient client = HttpClient.newHttpClient();
-        HttpRequest request = HttpRequest.newBuilder()
-                .uri(URI.create(encodedURL))
-                .build();
-
-        CompletableFuture<T> result = client.sendAsync(request, BodyHandlers.ofString())
-                .thenApply((t) -> {
-                    if (t.statusCode() != 200) {
-                        throw new MavenVersionCheckException("Calling " + encodedURL + " not OK. API response " + t.statusCode() + "!");
-                    }
-
-            return GSON.fromJson(t.body(), clazz);
-                });
-
-        return result;
-    }
-
-    private static String encodeValue(final String value) {
-        try {
-            return URLEncoder.encode(value, StandardCharsets.UTF_8.name());
-        } catch (UnsupportedEncodingException ex) {
-            throw new MavenVersionCheckException("Failed to encode value!", ex);
-        }
-    }
-
 }
