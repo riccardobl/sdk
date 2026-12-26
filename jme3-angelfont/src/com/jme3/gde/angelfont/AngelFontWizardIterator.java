@@ -37,7 +37,7 @@ import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.OutputStreamWriter;
-import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.NoSuchElementException;
@@ -128,14 +128,15 @@ public final class AngelFontWizardIterator implements WizardDescriptor.Instantia
             Logger.getLogger(AngelFontWizardIterator.class.getName()).log(Level.WARNING, "No ProjectAssetManager found!");
             return Collections.emptySet();
         }
-        AngelFont font = FontCreator.buildFont(fontName, fileName, imageSize, fontSize, style, paddingX, paddingY, letterSpacing, false);
+        AngelFont font;
+        try {
+            font = FontCreator.buildFont(fontName, fileName, imageSize, fontSize, style, paddingX,
+                    paddingY, letterSpacing, (Integer) wizard.getProperty("first_char"),
+                    (Integer) wizard.getProperty("last_char"), false);
+        } catch (IllegalArgumentException ex) {
+            throw new IOException(ex.getMessage(), ex);
+        }
         BufferedImage fontImage = font.getImage();
-        ByteBuffer scratch = ByteBuffer.allocateDirect(4 * fontImage.getWidth() * fontImage.getHeight());
-        byte[] data = (byte[]) fontImage.getRaster().getDataElements(0, 0,
-                fontImage.getWidth(), fontImage.getHeight(), null);
-        scratch.clear();
-        scratch.put(data);
-        scratch.rewind();
         fileName = fileName.replaceAll(" ", "");
         FileObject imageFile;
         FileObject descriptionFile;
@@ -147,7 +148,7 @@ public final class AngelFontWizardIterator implements WizardDescriptor.Instantia
             }
             //create fnt file
             descriptionFile = FileUtil.createData(pm.getAssetFolder(), "Interface/Fonts/" + fileName + ".fnt");
-            try (OutputStreamWriter out2 = new OutputStreamWriter(descriptionFile.getOutputStream())) {
+            try (OutputStreamWriter out2 = new OutputStreamWriter(descriptionFile.getOutputStream(), StandardCharsets.UTF_8)) {
                 out2.write(font.getDescription());
             }
         } catch (Exception e) {

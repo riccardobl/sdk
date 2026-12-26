@@ -25,6 +25,7 @@ public class AngelFontWizardPanel2 implements WizardDescriptor.Panel {
     public Component getComponent() {
         if (component == null) {
             component = new AngelFontVisualPanel2();
+            component.addPropertyChangeListener("canExport", event -> changes.fireChange());
         }
         return component;
     }
@@ -36,49 +37,20 @@ public class AngelFontWizardPanel2 implements WizardDescriptor.Panel {
         // return new HelpCtx(SampleWizardPanel1.class);
     }
 
-    public boolean isValid() {
-        // If it is always OK to press Next or Finish, then:
-        return true;
-        // If it depends on some condition (form filled out...), then:
-        // return someCondition();
-        // and when this condition changes (last form field filled in...) then:
-        // fireChangeEvent();
-        // and uncomment the complicated stuff below.
+    private final org.openide.util.ChangeSupport changes = new org.openide.util.ChangeSupport(this);
+
+    @Override public boolean isValid() {
+        return component != null && component.canExport();
     }
 
-    public final void addChangeListener(ChangeListener l) {
+    @Override public void addChangeListener(ChangeListener listener) {
+        changes.addChangeListener(listener);
     }
 
-    public final void removeChangeListener(ChangeListener l) {
+    @Override public void removeChangeListener(ChangeListener listener) {
+        changes.removeChangeListener(listener);
     }
-    /*
-    private final Set<ChangeListener> listeners = new HashSet<ChangeListener>(1); // or can use ChangeSupport in NB 6.0
-    public final void addChangeListener(ChangeListener l) {
-    synchronized (listeners) {
-    listeners.add(l);
-    }
-    }
-    public final void removeChangeListener(ChangeListener l) {
-    synchronized (listeners) {
-    listeners.remove(l);
-    }
-    }
-    protected final void fireChangeEvent() {
-    Iterator<ChangeListener> it;
-    synchronized (listeners) {
-    it = new HashSet<ChangeListener>(listeners).iterator();
-    }
-    ChangeEvent ev = new ChangeEvent(this);
-    while (it.hasNext()) {
-    it.next().stateChanged(ev);
-    }
-    }
-     */
 
-    // You can use a settings object to keep track of state. Normally the
-    // settings object will be the WizardDescriptor, so you can use
-    // WizardDescriptor.getProperty & putProperty to store information entered
-    // by the user.
     public void readSettings(Object settings) {
         component.setFont((String)((WizardDescriptor)settings).getProperty("font_name"));
     }
@@ -91,6 +63,7 @@ public class AngelFontWizardPanel2 implements WizardDescriptor.Panel {
         ((WizardDescriptor)settings).putProperty("padding_x", component.paddingX);
         ((WizardDescriptor)settings).putProperty("padding_y", component.paddingY);
         ((WizardDescriptor)settings).putProperty("letter_spacing", component.letterSpacing);
-        
+        ((WizardDescriptor)settings).putProperty("first_char", component.charRangeStart);
+        ((WizardDescriptor)settings).putProperty("last_char", component.charRangeEnd);
     }
 }

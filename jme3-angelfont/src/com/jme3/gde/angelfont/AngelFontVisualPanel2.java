@@ -47,10 +47,26 @@ public final class AngelFontVisualPanel2 extends JPanel {
         return jTextField1.getText();
     }
 
+    private boolean exportable;
+
+    boolean canExport() {
+        return exportable;
+    }
+
     private void updateFont() {
-        jLabel3.setIcon(new ImageIcon(FontCreator.buildFont(fontName, getFileName(), imageSize, fontSize, style, paddingX, paddingY, letterSpacing, charRangeStart, charRangeEnd, true).getImage()));
-        jLabel3.repaint();
-        jPanel1.repaint();
+        boolean previous = exportable;
+        try {
+            var preview = FontCreator.buildFont(fontName, getFileName(), imageSize, fontSize,
+                    style, paddingX, paddingY, letterSpacing, charRangeStart, charRangeEnd, true);
+            jLabel3.setText(null);
+            jLabel3.setIcon(new ImageIcon(preview.getImage()));
+            exportable = true;
+        } catch (IllegalArgumentException ex) {
+            jLabel3.setIcon(null);
+            jLabel3.setText(ex.getMessage());
+            exportable = false;
+        }
+        firePropertyChange("canExport", previous, exportable);
     }
 
     /** This method is called from within the constructor to

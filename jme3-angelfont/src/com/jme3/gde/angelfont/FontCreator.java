@@ -11,7 +11,6 @@ import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.font.FontRenderContext;
 import java.awt.font.TextLayout;
-import java.awt.geom.Rectangle2D;
 import java.awt.image.BufferedImage;
 
 /**
@@ -39,7 +38,7 @@ public abstract class FontCreator {
     }
 
     public static AngelFont buildFont(String fontName, int bitmapSize, int fontSize, int style) {
-        return buildFont(fontName, bitmapSize, fontSize, Font.PLAIN, false);
+        return buildFont(fontName, bitmapSize, fontSize, style, false);
     }
 
     public static AngelFont buildFont(String fontName, int bitmapSize, int fontSize, int style, boolean debug) {
@@ -51,98 +50,69 @@ public abstract class FontCreator {
     }
     
     public static AngelFont buildFont(String fontName, String fileName, int bitmapSize, int fontSize, int style, int paddingX, int paddingY, int letterSpacing, int firstChar, int lastChar, boolean debug) {
-        BufferedImage fontImage;
-        Font font;
-
-        String charLocs = "";
-
-        font = new Font(fontName, style, fontSize); // Font Name
-        // use BufferedImage.TYPE_4BYTE_ABGR to allow alpha blending
-        fontImage = new BufferedImage(bitmapSize, bitmapSize,
-                BufferedImage.TYPE_4BYTE_ABGR);
-        Graphics2D g = (Graphics2D) fontImage.getGraphics();
-        g.setFont(font);
-        if (!debug) {
-            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING,
-                    RenderingHints.VALUE_ANTIALIAS_ON);
+        if (firstChar < 0 || lastChar > Character.MAX_VALUE || firstChar > lastChar) {
+            throw new IllegalArgumentException("Select an ordered character range from 0 to 65535.");
         }
-        g.setColor(OPAQUE_WHITE);
-        g.setBackground(TRANSPARENT_BLACK);
-        FontRenderContext frc = g.getFontRenderContext();
-
-        FontMetrics fm = g.getFontMetrics();
-
-        if (debug) {
-            g.setColor(Color.WHITE);
-            g.drawRect(0, 0, bitmapSize - 1, bitmapSize - 1);
+        var image = new BufferedImage(bitmapSize, bitmapSize, BufferedImage.TYPE_4BYTE_ABGR);
+        Graphics2D g = image.createGraphics();
+        try {
+            Font font = new Font(fontName, style, fontSize);
+            g.setFont(font);
+            g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            g.setColor(OPAQUE_WHITE);
+            g.setBackground(TRANSPARENT_BLACK);
+            FontRenderContext context = g.getFontRenderContext();
+            FontMetrics metrics = g.getFontMetrics();
+            int height = metrics.getHeight() + 2 * paddingY;
+            int x = 0;
+            int y = 0;
+            int count = 0;
+            StringBuilder rows = new StringBuilder();
+            for (int i = firstChar; i <= lastChar; i++) {
+                if (Character.isSurrogate((char) i) || !font.canDisplay(i)) {
+                    continue;
+                }
+                String text = String.valueOf((char) i);
+                TextLayout layout = new TextLayout(text, font, context);
+                var bounds = layout.getPixelBounds(context, 0, 0);
+                int width = bounds.width + 2 * paddingX;
+                if (x + width > bitmapSize) {
+                    x = 0;
+                    y += height;
+                }
+                if (width > bitmapSize || y + height > bitmapSize) {
+                    throw new IllegalArgumentException("Increase the image size or reduce the character range.");
+                }
+                g.drawString(text, x + paddingX - bounds.x, y + paddingY + metrics.getAscent());
+                if (debug) {
+                    g.setColor(Color.BLUE);
+                    g.drawRect(x, y, width - 1, height - 1);
+                    g.setColor(OPAQUE_WHITE);
+                }
+                rows.append("char id=").append(i)
+                        .append("    x=").append(x).append("    y=").append(y)
+                        .append("    width=").append(width).append("    height=").append(height)
+                        .append("    xoffset=").append(bounds.x)
+                        .append("    yoffset=0    xadvance=")
+                        .append((int) Math.ceil(layout.getAdvance()) + letterSpacing - 1)
+                        .append("    page=0    chnl=0\n");
+                count++;
+                x += width;
+            }
+            if (count == 0) {
+                throw new IllegalArgumentException("The font has no glyphs in this range.");
+            }
+            String description = "info face=null "
+                    + "size=" + fontSize + " bold=" + (font.isBold() ? 1 : 0)
+                    + " italic=" + (font.isItalic() ? 1 : 0) + " charset=\"\" unicode=1 "
+                    + "stretchH=100 smooth=1 aa=1 padding=0,0,0,0 spacing=1,1\n"
+                    + "common lineHeight=" + metrics.getHeight() + " base=" + metrics.getAscent()
+                    + " scaleW=" + bitmapSize + " scaleH=" + bitmapSize + " pages=1 packed=0\n"
+                    + "page id=0 file=\"" + fileName.replace(" ", "") + ".png\"\n"
+                    + "chars count=" + count + "\n" + rows;
+            return new AngelFont(image, description);
+        } finally {
+            g.dispose();
         }
-        int xPos = 0;
-        int height = fm.getDescent() + fm.getAscent();
-        int yPos = height + (paddingY * 2);
-        
-        for (int i = firstChar; i <= lastChar; i++) {
-            char ch[] = {(char) i};
-            String temp = new String(ch);
-            
-            if (!font.canDisplay((char)i)) {
-                continue;
-            }
-            
-            TextLayout tl = new TextLayout(temp, font, frc);
-            Rectangle2D pixelBounds = tl.getPixelBounds(frc, xPos, yPos);
-
-            int width = (int)Math.ceil(pixelBounds.getWidth());
-            
-            int advance = (int)Math.ceil(tl.getAdvance());
-            
-            int xOffset = (int)Math.round(pixelBounds.getX()) - xPos;
-            
-            if (xPos + width + (paddingX * 2) > bitmapSize) {
-                xPos = 0;
-                yPos += height + (paddingY * 2);
-            }
-            
-            g.drawString(temp, xPos + paddingX - xOffset, yPos + paddingY);
-            if (debug) {
-                g.setColor(Color.BLUE);
-                g.drawRect(xPos, yPos - fm.getAscent(), width + (paddingX * 2), height + (paddingY * 2));
-                g.setColor(Color.WHITE);
-            }
-            charLocs = charLocs
-                    + "char id=" + i
-                    + "    x=" + xPos
-                    + "    y=" + (yPos - fm.getAscent())
-                    + "    width=" + (width + (paddingX * 2))
-                    + "    height=" + (fm.getHeight() + (paddingY * 2))
-                    + "    xoffset=" + (xOffset)
-                    + "    yoffset=0"
-                    + "    xadvance=" + ((advance + letterSpacing) - 1) + " "
-                    + "    page=0"
-                    + "    chnl=0\n";
-            xPos += width + (paddingX * 2);
-        }
-        charLocs = "info face=null "
-                + "size=" + fontSize + " "
-                + "bold=0 "
-                + "italic=0 "
-                + "charset=ASCII "
-                + "unicode=0 "
-                + "stretchH=100 "
-                + "smooth=1 "
-                + "aa=1 "
-                + "padding=0,0,0,0 "
-                + "spacing=1,1 "
-                + "\n"
-                + "common lineHeight=" + height + " "
-                + "base=26 "
-                + "scaleW=" + bitmapSize + " "
-                + "scaleH=" + bitmapSize + " "
-                + "pages=1 "
-                + "packed=0 "
-                + "\n"
-                + "page id=0 file=\"" + fileName.replaceAll(" ", "") + ".png\"\n"
-                + "chars count=255\n"
-                + charLocs;
-        return new AngelFont(fontImage, charLocs);
     }
 }
