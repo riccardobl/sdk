@@ -60,7 +60,9 @@ public class EnableFiterAction implements ActionListener {
                 Filter filter=context.getFilter();
                 filter.setEnabled(!filter.isEnabled());                        
                 Logger.getLogger(EnableFiterAction.class.getName()).log(Level.INFO, "{0} {1}", new Object[]{filter.isEnabled()?"Enabled":"Disabled", filter.getName()});
-                context.propertyChange("PROP_USER_CHANGE", "Enabled", !filter.isEnabled(), filter.isEnabled());
+                boolean enabled = filter.isEnabled();
+                java.awt.EventQueue.invokeLater(() ->
+                        context.propertyChange("PROP_USER_CHANGE", "Enabled", !enabled, enabled));
               
                 return null;
             }

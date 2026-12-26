@@ -32,14 +32,12 @@
 package com.jme3.gde.core.filters;
 
 import com.jme3.gde.core.assets.FilterDataObject;
+import com.jme3.gde.core.icons.IconList;
 import com.jme3.gde.core.scene.SceneApplication;
 import com.jme3.post.FilterPostProcessor;
-import com.jme3.post.SceneProcessor;
-import java.util.Iterator;
-import java.util.concurrent.Callable;
-import java.util.logging.Level;
+import java.awt.BorderLayout;
+import javax.swing.*;
 import java.util.logging.Logger;
-import javax.swing.ActionMap;
 import org.netbeans.api.settings.ConvertAsProperties;
 import org.openide.actions.MoveDownAction;
 import org.openide.actions.MoveUpAction;
@@ -77,10 +75,50 @@ public final class FilterExplorerTopComponent extends TopComponent implements Ex
     private transient ExplorerManager explorerManager = new ExplorerManager();
     private FilterDataObject currentFile;
     private FilterPostProcessorNode node;
-    private boolean filterEnabled = false;
+    private final JToggleButton preview = new JToggleButton(IconList.eyeOff);
+    private final FilterControls controls = new FilterControls();
+    // Owned by the render thread. Other app states may have their own processors.
+    private FilterPostProcessor attached;
 
     public FilterExplorerTopComponent() {
         initComponents();
+        removeAll();
+        setLayout(new BorderLayout());
+        jToolBar1.removeAll();
+        jToolBar1.add(preview);
+        preview.setSelectedIcon(IconList.eyeGreen);
+        preview.setEnabled(false);
+        preview.setToolTipText("Show this filter stack in the scene viewer");
+        preview.addActionListener(event -> setFilterEnabled(preview.isSelected()));
+        JButton toggle = new JButton(IconList.filter);
+        toggle.setToolTipText("Enable or disable the selected filter");
+        toggle.setEnabled(false);
+        toggle.addActionListener(event -> {
+            Node[] selection = explorerManager.getSelectedNodes();
+            if (selection.length == 1 && selection[0] instanceof AbstractFilterNode filter) {
+                filter.getPreferredAction().actionPerformed(event);
+            }
+        });
+        jToolBar1.add(toggle);
+        add(jToolBar1, BorderLayout.NORTH);
+        JPanel container = new JPanel(new BorderLayout());
+        container.add(controls, BorderLayout.NORTH);
+        var inspector = new JScrollPane(container);
+        inspector.setBorder(null);
+        inspector.getVerticalScrollBar().setUnitIncrement(32);
+        var split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, jScrollPane1, inspector);
+        split.setResizeWeight(0.45);
+        split.setDividerLocation(155);
+        split.setBorder(null);
+        add(split, BorderLayout.CENTER);
+        explorerManager.addPropertyChangeListener(event -> {
+            if (ExplorerManager.PROP_SELECTED_NODES.equals(event.getPropertyName())) {
+                Node[] selection = explorerManager.getSelectedNodes();
+                AbstractFilterNode filter = selection.length == 1 && selection[0] instanceof AbstractFilterNode f ? f : null;
+                toggle.setEnabled(filter != null && !filter.readOnly);
+                controls.select(filter);
+            }
+        });
         setName(NbBundle.getMessage(FilterExplorerTopComponent.class, "CTL_FilterExplorerTopComponent"));
         setToolTipText(NbBundle.getMessage(FilterExplorerTopComponent.class, "HINT_FilterExplorerTopComponent"));
         ActionMap map = getActionMap();
@@ -158,6 +196,7 @@ public final class FilterExplorerTopComponent extends TopComponent implements Ex
 
     public void loadFile(FilterDataObject object) {
         currentFile = object;
+        preview.setEnabled(true);
         node = object.getLookup().lookup(FilterPostProcessorNode.class);
         explorerManager.setRootContext(node);
         setActivatedNodes(new Node[]{object.getNodeDelegate()});
@@ -167,6 +206,8 @@ public final class FilterExplorerTopComponent extends TopComponent implements Ex
     }
 
     public void closeFile() {
+        preview.setEnabled(false);
+        controls.select(null);
         currentFile = null;
         node = null;
         explorerManager.setRootContext(Node.EMPTY);
@@ -174,37 +215,28 @@ public final class FilterExplorerTopComponent extends TopComponent implements Ex
         updateFilterState();
     }
 
-    public synchronized void setFilterEnabled(final boolean enabled) {
-        filterEnabled = enabled;
+    public void setFilterEnabled(boolean enabled) {
+        preview.setSelected(enabled);
         updateFilterState();
     }
 
-    private synchronized void updateFilterState() {
-        final FilterPostProcessor fpp = this.node != null ? this.node.getFilterPostProcessor() : null;
-        clearFilters();
-        if (filterEnabled && fpp != null) {
-            SceneApplication.getApplication().enqueue(new Callable() {
-                public Object call() throws Exception {
-                    SceneApplication.getApplication().getViewPort().addProcessor(fpp);
-                    logger.log(Level.FINE, "Enabled post filters");
-                    return null;
-                }
-            });
-        }
+    public ButtonModel previewModel() {
+        return preview.getModel();
     }
 
-    private synchronized void clearFilters() {
-        SceneApplication.getApplication().enqueue(new Callable() {
-            public Object call() throws Exception {
-                for (Iterator<SceneProcessor> it = SceneApplication.getApplication().getViewPort().getProcessors().iterator(); it.hasNext();) {
-                    SceneProcessor proc = it.next();
-                    if (proc instanceof FilterPostProcessor) {
-                        it.remove();
-                        proc.cleanup();
-                    }
-                    logger.log(Level.FINE, "Disabled post filters");
-                }
-                return null;
+    private void updateFilterState() {
+        FilterPostProcessor next = node != null && preview.isSelected() ? node.getFilterPostProcessor() : null;
+        SceneApplication app = SceneApplication.getApplication();
+        app.enqueue(() -> {
+            if (next == attached) {
+                return;
+            }
+            if (attached != null && app.getViewPort().getProcessors().contains(attached)) {
+                app.getViewPort().removeProcessor(attached);
+            }
+            attached = next;
+            if (next != null) {
+                app.getViewPort().addProcessor(next);
             }
         });
     }

@@ -65,7 +65,6 @@ public class JmeFilter extends AbstractFilterNode {
             return sheet;
         }
         
-        filter.setName(filter.getClass().getSimpleName());
         Class<?> c = filter.getClass();
         
         do {

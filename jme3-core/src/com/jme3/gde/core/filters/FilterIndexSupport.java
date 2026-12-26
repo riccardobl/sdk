@@ -51,18 +51,24 @@ public class FilterIndexSupport extends Index.Support {
                     Filter f = it.next();
                     filters.add(f);
                 }
+                if (filters.size() != perm.length) {
+                    return null;
+                }
+                // NetBeans maps each old index to its new position.
+                Filter[] ordered = new Filter[perm.length];
+                for (int i = 0; i < perm.length; i++) {
+                    if (perm[i] < 0 || perm[i] >= ordered.length || ordered[perm[i]] != null) {
+                        throw new IllegalArgumentException("Invalid filter order");
+                    }
+                    ordered[perm[i]] = filters.get(i);
+                }
                 fppNode.getFilterPostProcessor().removeAllFilters();
                 for (int i = 0; i < perm.length; i++) {
-                    fppNode.getFilterPostProcessor().addFilter(filters.get(perm[i]));
+                    fppNode.getFilterPostProcessor().addFilter(ordered[i]);
                 }
+                fppNode.setModified();
+                fppNode.refresh();
                 return null;
-            }
-        });
-        java.awt.EventQueue.invokeLater(new Runnable() {
-
-            public void run() {
-                ((FilterChildren) fppNode.getChildren()).reorderNotify();
-                ((FilterChildren) fppNode.getChildren()).doRefresh();
             }
         });
 

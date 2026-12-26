@@ -292,7 +292,7 @@ public final class SceneViewerTopComponent extends TopComponent {
     }//GEN-LAST:event_enableStatsActionPerformed
 
     private void jToggleButton1ActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_jToggleButton1ActionPerformed
-        FilterExplorerTopComponent.findInstance().setFilterEnabled(jToggleButton1.isSelected());
+        // The shared toggle model is handled by the filter explorer.
     }//GEN-LAST:event_jToggleButton1ActionPerformed
 
     private void enablePBRSkyActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_enablePBRSkyActionPerformed
@@ -372,6 +372,7 @@ public final class SceneViewerTopComponent extends TopComponent {
     @Override
     public void componentOpened() {
         super.componentOpened();
+        jToggleButton1.setModel(FilterExplorerTopComponent.findInstance().previewModel());
     }
 
     @Override

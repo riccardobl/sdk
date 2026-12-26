@@ -70,7 +70,7 @@ public abstract class AbstractFilterNode extends AbstractNode implements FilterN
     protected boolean readOnly = false;
     protected DataObject dataObject;
     protected Filter filter;
-    private static Image icon;
+    private Image icon;
 
     @Override
     public Image getIcon(int type) {
@@ -102,8 +102,7 @@ public abstract class AbstractFilterNode extends AbstractNode implements FilterN
         super(Children.LEAF);
         this.filter = filter;
         setName(filter.getName());
-        icon = IconList.eyeOpen.getImage();
-//        setIconBaseWithExtension(IconList.eyeOpen.);
+        toggleIcon(filter.isEnabled());
     }
 
     @Override
@@ -137,14 +136,16 @@ public abstract class AbstractFilterNode extends AbstractNode implements FilterN
 
     @Override
     public boolean canDestroy() {
-        return true;
+        return !readOnly;
     }
 
     @Override
     public void destroy() throws IOException {
+        if (!(getParentNode() instanceof FilterPostProcessorNode parent) || readOnly) {
+            return;
+        }
         super.destroy();
-        FilterPostProcessorNode nod = (FilterPostProcessorNode) getParentNode();
-        nod.removeFilter(filter);
+        parent.removeFilter(filter);
         fireSave(true);
     }
 
@@ -310,7 +311,7 @@ public abstract class AbstractFilterNode extends AbstractNode implements FilterN
             setName((String)after);
         }
         firePropertyChange(name, before, after);
-        if (!SceneExplorerProperty.PROP_INIT_CHANGE.equals(type)) {
+        if (SceneExplorerProperty.PROP_USER_CHANGE.equals(type)) {
             fireSave(true);
         }
     }
