@@ -45,7 +45,7 @@ import java.net.URLClassLoader;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Enumeration;
-import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Iterator;
 import java.util.LinkedList;
 import java.util.List;
@@ -134,9 +134,6 @@ public class ProjectAssetManager extends DesktopAssetManager {
     }
 
     private void clearClassLoader() {
-        if (jarItems.isEmpty() && classPathItems.isEmpty()) {
-            return;
-        }
         logger.log(Level.FINE, "Clear {0} classpath entries and {1} url locators for project {2}", new Object[]{classPathItems.size(), jarItems.size(), project.toString()});
         for (FileObject fileObject : jarItems) {
             logger.log(Level.FINE, "Remove locator:{0}", fileObject.toURL());
@@ -165,78 +162,69 @@ public class ProjectAssetManager extends DesktopAssetManager {
             removeClassLoader(loader);
         }
         SourceGroup[] groups = sources.getSourceGroups(JavaProjectConstants.SOURCES_TYPE_JAVA);
-        List<URL> urls = new LinkedList<>();
-            for (SourceGroup sourceGroup : groups) {
-                ClassPath path = ClassPath.getClassPath(sourceGroup.getRootFolder(), ClassPath.EXECUTE);
-                if (path == null) {
-                    continue;
-                }
-
-                classPaths.add(path);
-                path.addPropertyChangeListener(classPathListener);
-                FileObject[] roots = path.getRoots();
-                for (FileObject fileObject : roots) {
-                    if (!fileObject.equals(getAssetFolder())) {
-                        fileObject.addRecursiveListener(listener);
-                        logger.log(Level.FINE, "Add classpath:{0}", fileObject);
-                        classPathItems.add(new ClassPathItem(fileObject, listener));
-                        urls.add(fileObject.toURL());
-                    }
-                    if (fileObject.toURL().toExternalForm().startsWith("jar")) {
-                        logger.log(Level.FINE, "Add locator:{0}", fileObject.toURL());
-                        jarItems.add(fileObject);
-                        registerLocator(fileObject.toURL().toExternalForm(),
-                                "com.jme3.asset.plugins.UrlLocator");
-                    }
-                }
+        // A runtime root may be shared by multiple source groups, or appear
+        // in both the NetBeans classpath and the Gradle runtime classpath.
+        Set<FileObject> roots = new LinkedHashSet<>();
+        for (SourceGroup sourceGroup : groups) {
+            ClassPath path = ClassPath.getClassPath(sourceGroup.getRootFolder(), ClassPath.EXECUTE);
+            if (path == null || classPaths.contains(path)) {
+                continue;
             }
-
-        loadGradleClassLoader(urls);
+            classPaths.add(path);
+            path.addPropertyChangeListener(classPathListener);
+            Collections.addAll(roots, path.getRoots());
+        }
+        collectGradleRoots(roots);
+        roots.remove(getAssetFolder());
+        List<URL> urls = new ArrayList<>();
+        for (FileObject root : roots) {
+            root.addRecursiveListener(listener);
+            classPathItems.add(new ClassPathItem(root, listener));
+            URL url = root.toURL();
+            urls.add(url);
+            if ("jar".equals(url.getProtocol())) {
+                jarItems.add(root);
+                registerLocator(url.toExternalForm(), com.jme3.asset.plugins.UrlLocator.class);
+            }
+        }
 
         loader = new URLClassLoader(urls.toArray(URL[]::new), getClass().getClassLoader());
         addClassLoader(loader);
         logger.log(Level.FINE, "Updated {0} classpath entries and {1} url locators for project {2}", new Object[]{classPathItems.size(), jarItems.size(), project.toString()});
     }
 
-    private void loadGradleClassLoader(List<URL> urls) {
+    private void collectGradleRoots(Set<FileObject> roots) {
         GradleBaseProject gradleProject = GradleBaseProject.get(project);
         if (gradleProject == null) {
-
-            // Ant, Maven etc. project
             return;
         }
-
-        FileObject rootDir = FileUtil.toFileObject(gradleProject.getRootDir());
-        Set<File> runtimeFiles = new HashSet<>();
-        try {
-            Project rootPrj = ProjectManager.getDefault().findProject(rootDir);
-            GradleJavaProject rootGjp = GradleJavaProject.get(rootPrj);
-            for (GradleJavaSourceSet sourceSet : rootGjp.getSourceSets().values()) {
-                if (sourceSet.getName().equals("main")) {
-                    runtimeFiles = sourceSet.getRuntimeClassPath();
-                }
+        GradleJavaProject javaProject = GradleJavaProject.get(project);
+        if (javaProject == null) {
+            FileObject root = FileUtil.toFileObject(gradleProject.getRootDir());
+            if (root == null) {
+                return;
             }
-        } catch (IOException | IllegalArgumentException ex) {
-            Exceptions.printStackTrace(ex);
+            try {
+                Project owner = ProjectManager.getDefault().findProject(root);
+                javaProject = owner == null ? null : GradleJavaProject.get(owner);
+            } catch (IOException | IllegalArgumentException ex) {
+                logger.log(Level.FINE, "Gradle project is not ready", ex);
+            }
         }
-
-        for (File file : runtimeFiles) {
-            // logger.info(file.getName() + " : "  + file.getAbsolutePath());
-            FileObject fo = FileUtil.toFileObject(file);
-            if (fo != null) {
-                logger.info(fo.toURL().toExternalForm());
-                if (!fo.equals(getAssetFolder())) {
-                    fo.addRecursiveListener(listener);
-                    logger.log(Level.FINE, "Add classpath:{0}", fo);
-                    classPathItems.add(new ClassPathItem(fo, listener));
-                    urls.add(fo.toURL());
-                }
-                if (fo.toURL().toExternalForm().startsWith("jar")) {
-                    logger.log(Level.FINE, "Add Gradle locator:{0}", fo.toURL());
-                    jarItems.add(fo);
-                    registerLocator(fo.toURL().toExternalForm(),
-                            "com.jme3.asset.plugins.UrlLocator");
-                }
+        if (javaProject == null) {
+            return;
+        }
+        GradleJavaSourceSet main = javaProject.getSourceSets().get("main");
+        if (main == null) {
+            return;
+        }
+        for (File file : main.getRuntimeClassPath()) {
+            FileObject root = FileUtil.toFileObject(file);
+            if (root != null && FileUtil.isArchiveFile(root)) {
+                root = FileUtil.getArchiveRoot(root);
+            }
+            if (root != null) {
+                roots.add(root);
             }
         }
     }
@@ -293,8 +281,8 @@ public class ProjectAssetManager extends DesktopAssetManager {
                 clearClassLoader();
                 loadClassLoader();
             }
+            notifyClassPathListeners();
         });
-        notifyClassPathListeners();
     }
 
     @Override
@@ -360,23 +348,16 @@ public class ProjectAssetManager extends DesktopAssetManager {
      */
     public FileObject getAssetFileObject(String name) {
         assert (name != null);
-        FileObject file = getAssetFolder().getFileObject(name);
+        FileObject folder = getAssetFolder();
+        FileObject file = folder == null ? null : folder.getFileObject(name);
         if (file != null) {
             return file;
         }
         synchronized (classPathItems) {
-            // TODO I need to find out if classPathItems contains all jars added to a project
-
-            for (ClassPathItem classPathItem : classPathItems) {
-                FileObject jarFile = classPathItem.object;
-
-                Enumeration<FileObject> jarEntry = (Enumeration<FileObject>) jarFile.getChildren(true);
-                while (jarEntry.hasMoreElements()) {
-                    FileObject jarEntryAsset = jarEntry.nextElement();
-                    String path = jarEntryAsset.getPath();
-                    if (!path.startsWith("/") && path.equals(name)) {
-                        return jarEntryAsset;
-                    }
+            for (ClassPathItem item : classPathItems) {
+                FileObject resource = item.object.getFileObject(name);
+                if (resource != null) {
+                    return resource;
                 }
             }
         }
@@ -445,8 +426,7 @@ public class ProjectAssetManager extends DesktopAssetManager {
 
     public String getRelativeAssetPath(String absolutePath) {
         String prefix = getAssetFolderName();
-        int idx = absolutePath.indexOf(prefix);
-        if (idx == 0) {
+        if (absolutePath.equals(prefix) || absolutePath.startsWith(prefix + "/")) {
             return stripFirstSlash(absolutePath.substring(prefix.length()));
         }
         return absolutePath;
@@ -581,35 +561,15 @@ public class ProjectAssetManager extends DesktopAssetManager {
     }
 
     public InputStream getResourceAsStream(String name) {
-        InputStream in = null;//JmeSystem.getResourceAsStream(name);
-        synchronized (classPathItems) {
-            // TODO I need to find out if classPathItems contains all jars added to a project
-            
-            for (ClassPathItem classPathItem : classPathItems) {
-                FileObject jarFile = classPathItem.object;
-
-                Enumeration<FileObject> jarEntry;
-                if (FileUtil.isArchiveFile(jarFile)) {
-                    FileObject jarFileRoot = FileUtil.getArchiveRoot(jarFile);
-                    jarEntry = (Enumeration<FileObject>) jarFileRoot.getChildren(true);
-                } else {
-                    jarEntry = (Enumeration<FileObject>) jarFile.getChildren(true);
-                }
-
-                while (jarEntry.hasMoreElements()) {
-                    FileObject jarEntryAsset = jarEntry.nextElement();
-                    if (jarEntryAsset.getPath().equalsIgnoreCase(name)) {
-                        try {
-                            in = jarEntryAsset.getInputStream();
-                        } catch (FileNotFoundException ex) {
-                            Exceptions.printStackTrace(ex);
-                        }
-                        break;
-                    }
-                }
+        FileObject resource = getAssetFileObject(name);
+        if (resource != null && resource.isData()) {
+            try {
+                return resource.getInputStream();
+            } catch (FileNotFoundException ex) {
+                logger.log(Level.FINE, "Classpath resource disappeared", ex);
             }
         }
-        return in;
+        return ProjectAssetManager.class.getClassLoader().getResourceAsStream(name);
     }
 
     /**
