@@ -58,7 +58,8 @@ import javax.swing.JLabel;
 public class TexturePreview implements SceneListener {
 
     private final ProjectAssetManager assetManager;
-    private JComponent picPreview;
+    private record Target(TexturePreview owner, JComponent component) {}
+    private boolean closed;
     private final Geometry quad;
     private final Geometry quad3D;
     private final Material material;
@@ -83,8 +84,17 @@ public class TexturePreview implements SceneListener {
 
     public void requestPreview(final String textureName, final String displayName, final int width, final int height, final JComponent picLabel, final JLabel infoLabel) {
 
-        picPreview = picLabel;
-        clearPreview();
+        if (!java.awt.EventQueue.isDispatchThread()) {
+            java.awt.EventQueue.invokeLater(() ->
+                    requestPreview(textureName, displayName, width, height, picLabel, infoLabel));
+            return;
+        }
+        if (closed) {
+            return;
+        }
+        var target = new Target(this, picLabel);
+        picLabel.putClientProperty(Target.class, target);
+        setIcon(picLabel, null);
         if (infoLabel != null) {
             infoLabel.setText(" Creating preview...");
         }
@@ -95,17 +105,19 @@ public class TexturePreview implements SceneListener {
             public Void call() throws Exception {
                 TextureKey key = new TextureKey(textureName);
                 Texture t = assetManager.loadTexture(key);
-                Spatial geom = quad;
+                Spatial geom = quad.clone(false);
                 if (null != key.getTextureTypeHint()) switch (key.getTextureTypeHint()) {
                     case TwoDimensional -> {
-                        material.setTexture("ColorMap", t);
-                        geom.setMaterial(material);
+                        var surface = material.clone();
+                        surface.setTexture("ColorMap", t);
+                        geom.setMaterial(surface);
                         setLabel(infoLabel, displayName, t.getImage().getWidth(),  t.getImage().getHeight(), -1);
                     }
                     case ThreeDimensional -> {
-                        geom = quad3D;
-                        material3D.setTexture("Texture", t);
-                        geom.setMaterial(material3D);
+                        geom = quad3D.clone(false);
+                        var surface = material3D.clone();
+                        surface.setTexture("Texture", t);
+                        geom.setMaterial(surface);
                         setLabel(infoLabel, displayName + " (Texture3D)", t.getImage().getWidth(),  t.getImage().getHeight(),  t.getImage().getDepth());
                     }
                     case CubeMap -> {                        
@@ -116,7 +128,7 @@ public class TexturePreview implements SceneListener {
                     }
                 }
 
-                PreviewRequest request = new PreviewRequest(TexturePreview.this, geom, width, height);
+                PreviewRequest request = new PreviewRequest(target, geom, width, height);
                 request.getCameraRequest().setLocation(new Vector3f(0, 0, 5.3f));
                 request.getCameraRequest().setLookAt(new Vector3f(0, 0, 0), Vector3f.UNIT_Y.mult(-1));
                 SceneApplication.getApplication().createPreview(request);
@@ -128,6 +140,7 @@ public class TexturePreview implements SceneListener {
     }
 
     public void cleanUp() {
+        closed = true;
         SceneApplication.getApplication().removeSceneListener(this);
     }
 
@@ -155,30 +168,23 @@ public class TexturePreview implements SceneListener {
         });
     }
     
-    private void clearPreview() {
-        if (picPreview instanceof JLabel) {
-            ((JLabel) picPreview).setIcon(null);
-        }
-        if (picPreview instanceof JButton) {
-            ((JButton) picPreview).setIcon(null);
+    private static void setIcon(JComponent component, ImageIcon icon) {
+        if (component instanceof JLabel label) {
+            label.setIcon(icon);
+        } else if (component instanceof JButton button) {
+            button.setIcon(icon);
         }
     }
 
-    @Override
-    public void previewCreated(final PreviewRequest request) {
-        java.awt.EventQueue.invokeLater(new Runnable() {
-            @Override
-            public void run() {
-                if (request.getRequester() == TexturePreview.this) {
-                    final ImageIcon icon = new ImageIcon(request.getImage());
-                    if (picPreview instanceof JLabel) {
-                        ((JLabel) picPreview).setIcon(icon);
-                    }
-                    if (picPreview instanceof JButton) {
-                        ((JButton) picPreview).setIcon(icon);
-                    }
+    @Override public void previewCreated(PreviewRequest request) {
+        if (request.getRequester() instanceof Target target && target.owner() == this) {
+            java.awt.EventQueue.invokeLater(() -> {
+                var component = target.component();
+                if (!closed && component.getClientProperty(Target.class) == target) {
+                    component.putClientProperty(Target.class, null);
+                    setIcon(component, new ImageIcon(request.getImage()));
                 }
-            }
-        });
+            });
+        }
     }
 }

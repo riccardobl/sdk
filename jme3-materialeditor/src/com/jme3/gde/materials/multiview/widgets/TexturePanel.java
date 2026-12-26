@@ -19,6 +19,10 @@ import com.jme3.gde.materials.dnd.TextureDropTargetListener.TextureDropTarget;
 import com.jme3.gde.materials.multiview.MaterialEditorTopComponent;
 import com.jme3.gde.materials.multiview.widgets.icons.Icons;
 import java.awt.Component;
+import java.awt.BorderLayout;
+import java.awt.FlowLayout;
+import javax.swing.*;
+import com.jme3.texture.Texture;
 import java.awt.dnd.DropTarget;
 import java.util.ArrayList;
 import java.util.List;
@@ -63,10 +67,73 @@ public class TexturePanel extends MaterialPropertyWidget implements TextureDropT
         initComponents();
         
         setDropTarget(new DropTarget(this, new TextureDropTargetListener(this)));
+        removeAll();
+        setLayout(new BorderLayout(8, 0));
+        setBorder(BorderFactory.createEmptyBorder(4, 0, 4, 0));
+        setPreferredSize(new java.awt.Dimension(390, 42));
+        add(jLabel1, BorderLayout.WEST);
+        texturePreview.setHorizontalAlignment(SwingConstants.LEADING);
+        texturePreview.setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR));
+
+        add(texturePreview, BorderLayout.CENTER);
+        JPanel actions = new JPanel(new FlowLayout(FlowLayout.TRAILING, 5, 3));
+        jCheckBox1.setText("Flip");
+        jCheckBox2.setText("Repeat");
+        actions.add(jCheckBox1);
+        actions.add(jCheckBox2);
+        JButton sampler = new JButton(com.jme3.gde.core.icons.IconList.filter);
+        sampler.setMargin(new java.awt.Insets(2, 4, 2, 4));
+        sampler.setToolTipText("Set minification and magnification filters");
+        sampler.addActionListener(event -> editSampler());
+        actions.add(sampler);
+        jButton2.setToolTipText("Remove texture");
+        actions.add(jButton2);
+        add(actions, BorderLayout.EAST);
     }
     
+    private void editSampler() {
+        var min = new JComboBox<String>();
+        var mag = new JComboBox<String>();
+        min.addItem("Default");
+        mag.addItem("Default");
+        for (var filter : Texture.MinFilter.values()) {
+            min.addItem(filter.name());
+        }
+        for (var filter : Texture.MagFilter.values()) {
+            mag.addItem(filter.name());
+        }
+        List<String> options = new ArrayList<>();
+        for (String token : extraProperties.split("\\s+")) {
+            if (token.startsWith("Min")) {
+                min.setSelectedItem(token.substring(3));
+            } else if (token.startsWith("Mag")) {
+                mag.setSelectedItem(token.substring(3));
+            } else if (!token.isBlank()) {
+                options.add(token);
+            }
+        }
+        Object[] fields = {"Minification", min, "Magnification", mag};
+        if (JOptionPane.showConfirmDialog(this, fields, property.getName(),
+                JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) == JOptionPane.OK_OPTION) {
+            if (min.getSelectedIndex() > 0) {
+                options.add("Min" + min.getSelectedItem());
+            }
+            if (mag.getSelectedIndex() > 0) {
+                options.add("Mag" + mag.getSelectedItem());
+            }
+            extraProperties = String.join(" ", options);
+            updateFlipRepeat();
+            fireChanged();
+        }
+    }
+
     private void displayPreview() {
-        if (!EMPTY.equals(textureName)) {
+        String path = textureName == null ? "" : extractTextureName(textureName);
+        texturePreview.setToolTipText(path.isEmpty() ? "Choose texture…" : path);
+        texturePreview.setBorder(BorderFactory.createLineBorder(javax.swing.UIManager.getColor("Separator.foreground")));
+        texturePreview.setPreferredSize(new java.awt.Dimension(48, 32));
+        jButton2.setEnabled(!path.isEmpty());
+        if (manager != null && !exec.isShutdown() && textureName != null && !textureName.equals("\"\"")) {
             exec.execute(() -> {
                 try {
                     if (texPreview == null) {
@@ -82,18 +149,20 @@ public class TexturePanel extends MaterialPropertyWidget implements TextureDropT
 
     // visible for tests
     protected String extractTextureName(final String property) {
-        final String[] textureNameComponents = property.split("\"");
-        final int length = textureNameComponents.length;
-        if(property.endsWith("\"") || length == 1) {
-            // texture name is last in property, or it's empty
-            return textureNameComponents[length - 1].trim();
+        int start = property.indexOf('"');
+        int end = property.lastIndexOf('"');
+        if (start >= 0 && end > start) {
+            return property.substring(start + 1, end);
         }
-        // has extra properties after name, return segment second to last
-        return textureNameComponents[length - 2].trim();
+        return property.strip().replaceFirst("^(?:(?:Flip|Repeat|Wrap\\w+|Min\\w+|Mag\\w+)\\s+)+", "");
     }
 
     // visible for tests
     protected void updateFlipRepeat() {
+        if (textureName == null || textureName.equals("\"\"")) {
+            property.setValue("");
+            return;
+        }
         final List<String> segments = new ArrayList<>();
         if (flip) {
             segments.add(FLIP);
@@ -101,8 +170,10 @@ public class TexturePanel extends MaterialPropertyWidget implements TextureDropT
         if (repeat) {
             segments.add(REPEAT);
         }
+        if (!extraProperties.isBlank()) {
+            segments.add(extraProperties);
+        }
         segments.add(textureName);
-        segments.add(extraProperties);
         property.setValue(String.join(" ", segments).trim());
         texturePreview.setToolTipText(property.getValue());
     }
@@ -243,6 +314,7 @@ public class TexturePanel extends MaterialPropertyWidget implements TextureDropT
         textureName = "\"\"";
         texturePreview.setIcon(null);
         texturePreview.setToolTipText("");
+        displayPreview();
         property.setValue("");
         fireChanged();
     }//GEN-LAST:event_jButton2ActionPerformed
@@ -278,50 +350,45 @@ public class TexturePanel extends MaterialPropertyWidget implements TextureDropT
         Component view = editor.getCustomEditor();
         view.setVisible(true);
         
-        // Check what the user selected by examining the editor state after the dialog
-        String newAssetKey = editor.getAsText();
-        
-        if (newAssetKey != null && !newAssetKey.equals(originalAssetKey)) {
-            // A different texture was selected
-            property.setValue(EMPTY); // Clear before setting new value
-            textureName = "\"" + newAssetKey + "\"";
-            displayPreview();
-            updateFlipRepeat();
-            fireChanged();
-        } else if (newAssetKey == null) {
-            // "No Texture" was selected, regardless of whether a texture was previously set
+        applyTextureChoice(originalAssetKey, editor.getAsText());
+    }//GEN-LAST:event_texturePreviewMouseClicked
+
+    void applyTextureChoice(String originalAssetKey, String newAssetKey) {
+        if (java.util.Objects.equals(newAssetKey, originalAssetKey)) {
+            return;
+        }
+        texturePreview.setIcon(null);
+        if (newAssetKey == null) {
             property.setValue(EMPTY);
             textureName = "\"\"";
-            texturePreview.setIcon(null);
-            texturePreview.setToolTipText("");
-            fireChanged();
+        } else {
+            textureName = "\"" + newAssetKey + "\"";
+            updateFlipRepeat();
         }
-        // If newAssetKey equals originalAssetKey, then dialog was cancelled - do nothing
-    }//GEN-LAST:event_texturePreviewMouseClicked
+        displayPreview();
+        fireChanged();
+    }
 
     @Override
     protected void readProperty() {
-        java.awt.EventQueue.invokeLater(() -> {
-            String prop = property.getValue().trim();
-            if (prop.contains(FLIP)) {
-                flip = true;
-                prop = prop.replace(FLIP, EMPTY).trim();
-            }
-            if (prop.contains(REPEAT)) {
-                repeat = true;
-                prop = prop.replace(REPEAT, EMPTY).trim();
-            }
-            textureName = "\"" + extractTextureName(prop) + "\"";
-            extraProperties = prop.replace(textureName, "").trim();
-            
-
-            jLabel1.setText(property.getName());
-            jLabel1.setToolTipText(property.getName());
-            displayPreview();
-            texturePreview.setToolTipText(property.getValue());
-            jCheckBox1.setSelected(flip);
-            jCheckBox2.setSelected(repeat);
-        });
+        if (!java.awt.EventQueue.isDispatchThread()) {
+            java.awt.EventQueue.invokeLater(this::readProperty);
+            return;
+        }
+        String prop = java.util.Objects.toString(property.getValue(), "").strip();
+        String file = extractTextureName(prop);
+        textureName = "\"" + file + "\"";
+        String options = prop.contains(textureName) ? prop.replace(textureName, "")
+                : prop.substring(0, prop.length() - file.length());
+        List<String> tokens = new ArrayList<>(List.of(options.strip().split("\\s+")));
+        flip = tokens.remove(FLIP);
+        repeat = tokens.remove(REPEAT);
+        extraProperties = String.join(" ", tokens).strip();
+        jLabel1.setText(property.getName());
+        jLabel1.setToolTipText(property.getName());
+        displayPreview();
+        jCheckBox1.setSelected(flip);
+        jCheckBox2.setSelected(repeat);
     }
 
     @Override

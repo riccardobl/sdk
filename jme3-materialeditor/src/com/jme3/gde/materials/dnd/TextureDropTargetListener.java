@@ -79,24 +79,44 @@ public class TextureDropTargetListener implements DropTargetListener {
     public void drop(DropTargetDropEvent dtde) {
         this.rootPanel.setCursor(Cursor.getDefaultCursor());
 
-        Object transferableObj = null;
-        try {
-
-            final Transferable transferable = dtde.getTransferable();
-
-            if (transferable.isDataFlavorSupported(TextureDataFlavor.instance)) {
-                transferableObj = dtde.getTransferable().getTransferData(TextureDataFlavor.instance);
-            }
-
-        } catch (Exception ex) {
-            ex.printStackTrace();
-        }
-
-        if (transferableObj == null) {
+        if ((dtde.getSourceActions() & java.awt.dnd.DnDConstants.ACTION_COPY) == 0) {
+            dtde.rejectDrop();
             return;
         }
+        dtde.acceptDrop(java.awt.dnd.DnDConstants.ACTION_COPY);
+        boolean success = false;
+        try {
+            String name = textureName(dtde.getTransferable());
+            if (name != null) {
+                rootPanel.setTexture("\"" + name + "\"");
+                success = true;
+            }
+        } catch (java.awt.datatransfer.UnsupportedFlavorException | java.io.IOException ex) {
+            java.util.logging.Logger.getLogger(getClass().getName()).log(java.util.logging.Level.FINE, "Texture drop", ex);
+        } finally {
+            dtde.dropComplete(success);
+        }
+    }
 
-        rootPanel.setTexture("\"" + ((AssetNameHolder) transferableObj).getAssetName() + "\"");
+    static String textureName(Transferable source)
+            throws java.awt.datatransfer.UnsupportedFlavorException, java.io.IOException {
+        if (source.isDataFlavorSupported(TextureDataFlavor.instance)
+                && source.getTransferData(TextureDataFlavor.instance) instanceof AssetNameHolder asset) {
+            return asset.getAssetName();
+        }
+        // Both the Files and Projects views can offer a NetBeans node first.
+        for (var flavor : source.getTransferDataFlavors()) {
+            if (flavor.isMimeTypeEqual(java.awt.datatransfer.DataFlavor.javaJVMLocalObjectMimeType) || org.openide.nodes.Node.class.isAssignableFrom(flavor.getRepresentationClass())
+                    || AssetNameHolder.class.isAssignableFrom(flavor.getRepresentationClass())) {
+                if (source.getTransferData(flavor) instanceof AssetNameHolder asset) {
+                    String name = asset.getAssetName();
+                    if (name != null && name.matches("(?i).+\\.(png|jpe?g|bmp|tga|dds|hdr|gif|pfm|ktx2?)")) {
+                        return name;
+                    }
+                }
+            }
+        }
+        return null;
     }
 
     public interface TextureDropTarget {

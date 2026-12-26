@@ -86,7 +86,12 @@ public class TexturePropertyEditor implements PropertyEditor {
             if (manager == null){
                 manager = SceneApplication.getApplication().getAssetManager();
             }
-            texture = manager.loadTexture(assetKey);
+            try {
+                texture = manager.loadTexture(assetKey);
+            } catch (com.jme3.asset.AssetNotFoundException missing) {
+                // Keep the unresolved key so cancelling the picker is lossless.
+                return null;
+            }
         }
         return texture;
     }
@@ -110,8 +115,10 @@ public class TexturePropertyEditor implements PropertyEditor {
     }
 
     public void setAsText(String text) throws IllegalArgumentException {
-        this.assetKey = text;
-        //TODO: load texture if not done.. maybe load here instead of panel..
+        if (!java.util.Objects.equals(assetKey, text)) {
+            texture = null;
+        }
+        assetKey = text;
     }
 
     public String[] getTags() {
