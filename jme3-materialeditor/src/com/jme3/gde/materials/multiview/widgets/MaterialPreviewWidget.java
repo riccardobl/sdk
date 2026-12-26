@@ -56,11 +56,23 @@ public class MaterialPreviewWidget extends javax.swing.JPanel {
     
     /** Creates new form MaterialPreviewWidget */
     public MaterialPreviewWidget() {
-        initComponents();        
+        initComponents();
+        jToolBar1.setFloatable(false);
+        Timer resize = new Timer(120, event -> {
+            if (matRenderer != null) {
+                matRenderer.refreshOnly();
+            }
+        });
+        resize.setRepeats(false);
+        previewLabel.addComponentListener(new java.awt.event.ComponentAdapter() {
+            @Override public void componentResized(java.awt.event.ComponentEvent event) {
+                resize.restart();
+            }
+        });
     }
     
-    private final Timer animationTimer = new Timer(20, (ActionEvent e) -> {
-            if (animationEnabled && matRenderer != null) {
+    private final Timer animationTimer = new Timer(33, (ActionEvent e) -> {
+            if (animationEnabled && matRenderer != null && isShowing()) {
                 matRenderer.refreshOnly();
             }
         });
@@ -79,6 +91,13 @@ public class MaterialPreviewWidget extends javax.swing.JPanel {
         matRenderer.showMaterial(assetManager, materialFileName);
     }
 
+    public void showMaterial(com.jme3.material.Material material) {
+        if (!init) {
+            initWidget();
+        }
+        matRenderer.showMaterial(material);
+    }
+
     public void clear() {
         previewLabel.setIcon(null);
     }
@@ -91,7 +110,11 @@ public class MaterialPreviewWidget extends javax.swing.JPanel {
 
     public void cleanUp(){
          animationTimer.stop();
-         matRenderer.cleanUp();
+         if (matRenderer != null) {
+             matRenderer.cleanUp();
+             matRenderer = null;
+             init = false;
+         }
     }
     
     /**

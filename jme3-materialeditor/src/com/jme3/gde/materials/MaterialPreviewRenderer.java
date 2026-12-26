@@ -52,7 +52,7 @@ import com.jme3.scene.shape.Box;
 import com.jme3.scene.shape.Quad;
 import com.jme3.scene.shape.Sphere;
 import com.jme3.util.mikktspace.MikktspaceTangentGenerator;
-import java.util.concurrent.Callable;
+import java.awt.EventQueue;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -75,8 +75,10 @@ public class MaterialPreviewRenderer implements SceneListener {
     private Material currentMaterial;
     private boolean init = false;
     private final JLabel label;
-    private final ScheduledThreadPoolExecutor exec = new ScheduledThreadPoolExecutor(5);
+    private final ScheduledThreadPoolExecutor exec = new ScheduledThreadPoolExecutor(1);
     private boolean previewRequested;
+    private boolean refreshPending;
+    private volatile boolean closed;
 
     public enum DisplayType {
 
@@ -142,6 +144,9 @@ public class MaterialPreviewRenderer implements SceneListener {
     }
 
     public void showMaterial(final Material m, final String techniqueName) {
+        if (closed || m == null) {
+            return;
+        }
         if (!init) {
             init();
         }
@@ -155,24 +160,10 @@ public class MaterialPreviewRenderer implements SceneListener {
             }
             final Material mat = reloadMaterial(m);
             if (mat != null) {
-                java.awt.EventQueue.invokeLater(() -> {
+                EventQueue.invokeLater(() -> {
                     currentMaterial = mat;
-                    currentSpatial.setMaterial(mat);
-                    try {
-                        if (currentMaterial != null) {
-                            PreviewRequest request = new PreviewRequest(MaterialPreviewRenderer.this, currentSpatial, label.getWidth(), label.getHeight());
-                            request.getCameraRequest().setLocation(new Vector3f(0, 0, 7));
-                            request.getCameraRequest().setLookAt(new Vector3f(0, 0, 0), Vector3f.UNIT_Y);
-                            SceneApplication.getApplication().createPreview(request);
-                        }
-                    } catch (Exception e) {
-                        java.awt.EventQueue.invokeLater(() -> {
-                            label.setIcon(Icons.error);
-                        });
-                        smartLog("Error rendering material{0}", e.getMessage());
-                    }
+                    requestFrame();
                 });
-
             }
             return mat;
         });
@@ -181,7 +172,7 @@ public class MaterialPreviewRenderer implements SceneListener {
     private static int lastErrorHash = 0;
 
     private void smartLog(String expText, String message) {
-        int hash = message.hashCode();
+        int hash = java.util.Objects.hashCode(message);
         if (hash != lastErrorHash) {
             Logger.getLogger(MaterialPreviewRenderer.class.getName()).log(Level.SEVERE, expText, message);
             lastErrorHash = hash;
@@ -191,7 +182,8 @@ public class MaterialPreviewRenderer implements SceneListener {
     public Material reloadMaterial(Material mat) {
         Material dummy;
         try {
-            ((ProjectAssetManager) mat.getMaterialDef().getAssetManager()).clearCache();
+            // The source editor already loaded this revision. Do not evict
+            // unrelated scene models and textures on each spinner change.
 
             //creating a dummy mat with the mat def of the mat to reload
             dummy = new Material(mat.getMaterialDef());
@@ -238,7 +230,7 @@ public class MaterialPreviewRenderer implements SceneListener {
             case Quad -> currentSpatial = quad;
             case Teapot -> currentSpatial = teapot;
         }
-        showMaterial(currentMaterial);
+        requestFrame();
     }
 
     @Override
@@ -252,16 +244,19 @@ public class MaterialPreviewRenderer implements SceneListener {
     @Override
     public void previewCreated(PreviewRequest request) {
         if (request.getRequester() == this) {
-            final ImageIcon icon = new ImageIcon(request.getImage());
-            java.awt.EventQueue.invokeLater(() -> {
-                label.setIcon(icon);
-            });
-            previewRequested = false;
+            if (!closed) {
+                label.setIcon(new ImageIcon(request.getImage()));
+                previewRequested = false;
+                if (refreshPending) {
+                    requestFrame();
+                }
+            }
         }
     }
 
     public void cleanUp() {
         SceneApplication.getApplication().removeSceneListener(this);
+        closed = true;
         exec.shutdownNow();
     }
 
@@ -274,19 +269,34 @@ public class MaterialPreviewRenderer implements SceneListener {
      * material
      */
     public void refreshOnly() {
-        if(previewRequested) {
-            return;
+        if (!previewRequested) {
+            requestFrame();
         }
-        SceneApplication.getApplication().enqueue((Callable<Object>) () -> {
-            if (currentMaterial != null) {
-                PreviewRequest request = new PreviewRequest(MaterialPreviewRenderer.this, currentSpatial, label.getWidth(), label.getHeight());
-                request.getCameraRequest().setLocation(new Vector3f(0, 0, 7));
-                request.getCameraRequest().setLookAt(new Vector3f(0, 0, 0), Vector3f.UNIT_Y);
-                SceneApplication.getApplication().createPreview(request);
-            }
-            return null;
-        });
-        previewRequested = true;
     }
 
+    /** At most one readback in flight. Preserve the latest edit while busy. */
+    private void requestFrame() {
+        if (closed || currentMaterial == null || label.getWidth() < 1 || label.getHeight() < 1) {
+            return;
+        }
+        if (previewRequested) {
+            refreshPending = true;
+            return;
+        }
+        previewRequested = true;
+        refreshPending = false;
+        int size = Math.min(1024, Math.min(label.getWidth(), label.getHeight()));
+        Material material = currentMaterial;
+        Spatial model = currentSpatial;
+        SceneApplication.getApplication().enqueue(() -> {
+            if (closed) {
+                return;
+            }
+            model.setMaterial(material);
+            PreviewRequest request = new PreviewRequest(this, model, size, size);
+            request.getCameraRequest().setLocation(new Vector3f(0, 0, 7));
+            request.getCameraRequest().setLookAt(Vector3f.ZERO, Vector3f.UNIT_Y);
+            SceneApplication.getApplication().createPreview(request);
+        });
+    }
 }

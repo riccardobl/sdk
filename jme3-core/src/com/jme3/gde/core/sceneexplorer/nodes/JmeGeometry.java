@@ -41,7 +41,6 @@ import com.jme3.scene.Geometry;
 import com.jme3.scene.Mesh;
 import java.awt.Image;
 import java.io.IOException;
-import java.util.concurrent.Callable;
 import org.openide.loaders.DataObject;
 import org.openide.nodes.Sheet;
 import org.openide.util.Exceptions;
@@ -170,15 +169,16 @@ public class JmeGeometry extends JmeSpatial implements MaterialChangeListener {
     }
 
     public void setMaterial(final Material material) {
-        if (material.getAssetName().equals(getKey())) {
-            SceneApplication.getApplication().enqueue(new Callable<Object>() {
-
-                public Object call() throws Exception {
-                    geom.setMaterial(material);
-                    return null;
-                }
-            });
+        String path = material.getAssetName();
+        if (path == null) {
+            return;
         }
+        SceneApplication.getApplication().enqueue(() -> {
+            // The assignment may have changed since the preview was queued.
+            if (geom.getMaterial() != null && path.equals(getKey())) {
+                geom.setMaterial(material);
+            }
+        });
     }
 
     public Geometry getGeometry() {

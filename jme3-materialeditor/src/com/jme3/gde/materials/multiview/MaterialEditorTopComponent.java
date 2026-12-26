@@ -5,6 +5,16 @@
 package com.jme3.gde.materials.multiview;
 
 import com.jme3.asset.MaterialKey;
+import java.awt.BorderLayout;
+import java.awt.Dimension;
+import java.awt.EventQueue;
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.Locale;
+import javax.swing.*;
+import javax.swing.undo.AbstractUndoableEdit;
+import org.openide.awt.UndoRedo;
+import org.openide.util.RequestProcessor;
 import com.jme3.gde.core.assets.AssetDataObject;
 import com.jme3.gde.core.assets.ProjectAssetManager;
 import com.jme3.gde.core.sceneexplorer.SceneExplorerTopComponent;
@@ -17,9 +27,6 @@ import com.jme3.gde.materials.multiview.widgets.MaterialWidgetListener;
 import com.jme3.gde.materials.multiview.widgets.WidgetFactory;
 import com.jme3.material.Material;
 import java.awt.Component;
-import java.awt.GridLayout;
-import java.awt.event.ComponentEvent;
-import java.awt.event.ComponentListener;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -43,6 +50,9 @@ import org.openide.windows.WindowManager;
 import org.netbeans.api.settings.ConvertAsProperties;
 import org.openide.cookies.SaveCookie;
 import org.openide.filesystems.FileUtil;
+import org.openide.filesystems.FileChangeAdapter;
+import org.openide.filesystems.FileEvent;
+import org.openide.filesystems.FileObject;
 import org.openide.loaders.DataObject;
 import org.openide.nodes.Node;
 import org.openide.util.HelpCtx;
@@ -65,13 +75,45 @@ public final class MaterialEditorTopComponent extends CloneableTopComponent impl
     private ProjectAssetManager manager;
     private final SaveCookie saveCookie = new SaveCookieImpl();
     private boolean saveImmediate = true;
-    private boolean updateProperties = false;
+    private final UndoRedo.Manager history = new UndoRedo.Manager();
+    private final JTextField search = new JTextField(16);
+    private final JLabel status = new JLabel();
+    private final List<Component> options = new ArrayList<>();
+    private static final RequestProcessor LOADER = new RequestProcessor("Material preview", 2);
+    private final Timer debounce = new Timer(150, event -> preview());
+    private String previousText;
+    private String savedText;
+    private Material savedMaterial;
+    private Material currentPreview;
+    private String previewText;
+    private boolean internalEdit;
+    private boolean sourceChanged;
+    private long revision;
+    private RequestProcessor.Task pending;
+    private boolean closed;
+    private FileObject definition;
+    private final FileChangeAdapter definitionChanges = new FileChangeAdapter() {
+        @Override public void fileChanged(FileEvent event) {
+            EventQueue.invokeLater(() -> {
+                if (closed || !event.getFile().equals(definition)) {
+                    return;
+                }
+                manager.deleteFromCache(new com.jme3.asset.AssetKey<>(materialFile.getMatDefName()));
+                sourceChanged = true;
+                schedulePreview();
+            });
+        }
+    };
     private final List<MaterialChangeListener> materialListeners = new ArrayList<>();
 
     public MaterialEditorTopComponent() {
+        initComponents();
+        layoutEditor();
+        debounce.setRepeats(false);
     }
 
     public MaterialEditorTopComponent(DataObject dataObject) {
+        this();
         this.dataObject = dataObject;
         materialFileName = dataObject.getPrimaryFile().getPath();
         initWindow();
@@ -79,29 +121,6 @@ public final class MaterialEditorTopComponent extends CloneableTopComponent impl
     }
 
     private void initWindow() {
-        initComponents();
-        optionsPane.addComponentListener(new ComponentListener() {
-            @Override
-            public void componentResized(ComponentEvent e) {
-                if(optionsPane.getWidth() > 400) {
-                    ((GridLayout)optionsPanel.getLayout()).setColumns(2);
-                } else {
-                    ((GridLayout)optionsPanel.getLayout()).setColumns(1);
-                }
-            }
-
-            @Override
-            public void componentMoved(ComponentEvent e) {
-            }
-
-            @Override
-            public void componentShown(ComponentEvent e) {
-            }
-
-            @Override
-            public void componentHidden(ComponentEvent e) {
-            }
-        });
         setName(NbBundle.getMessage(MaterialEditorTopComponent.class, "CTL_MaterialEditorTopComponent"));
         setToolTipText(NbBundle.getMessage(MaterialEditorTopComponent.class, "HINT_MaterialEditorTopComponent"));
         setActivatedNodes(new Node[]{dataObject.getNodeDelegate()});
@@ -109,18 +128,26 @@ public final class MaterialEditorTopComponent extends CloneableTopComponent impl
         manager = dataObject.getLookup().lookup(ProjectAssetManager.class);
         materialFile = new EditableMaterialFile(dataObject.getPrimaryFile(), dataObject.getLookup().lookup(ProjectAssetManager.class));
         materialFile.read();
+        watchDefinition();
         setMatDefList(manager.getMatDefs(), materialFile.getMatDefName());
         try {
             jTextArea1.setText(dataObject.getPrimaryFile().asText());
         } catch (IOException ex) {
             Exceptions.printStackTrace(ex);
         }
-        jTextArea1.getDocument().addDocumentListener(new DocumentChangeListener());
+        previousText = savedText = jTextArea1.getText();
+        jTextArea1.getDocument().addDocumentListener(new TextChange(() -> {
+            if (!internalEdit) {
+                sourceChanged = true;
+                schedulePreview();
+            }
+        }));
 
         updateProperties();
-        materialPreviewWidget1.showMaterial(manager, materialFileName);
+
 
         relativeMaterialFileName = manager.getRelativeAssetPath(materialFileName);
+        schedulePreview();
         
         jTextField1.getDocument().addDocumentListener(new DocumentListener() {
             @Override
@@ -140,9 +167,16 @@ public final class MaterialEditorTopComponent extends CloneableTopComponent impl
 
             private void updateName() {
                 if (materialFile != null) {
-                    materialFile.setName(jTextField1.getText());
-                    String string = materialFile.getUpdatedContent();
-                    jTextArea1.setText(string);
+                    if (sourceChanged) {
+                        return;
+                    }
+                    String text = jTextArea1.getText();
+                    var header = java.util.regex.Pattern.compile("(?m)^(\\h*Material\\h+)[^:\\r\\n]*:").matcher(text);
+                    if (header.find()) {
+                        String name = jTextField1.getText();
+                        materialFile.setName(name);
+                        replaceText(text.substring(0, header.end(1)) + name + " :" + text.substring(header.end()));
+                    }
                 }
             }
 
@@ -384,14 +418,15 @@ public final class MaterialEditorTopComponent extends CloneableTopComponent impl
 
     private void jCheckBox1ActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_jCheckBox1ActionPerformed
         saveImmediate = jCheckBox1.isSelected();
+        schedulePreview();
     }//GEN-LAST:event_jCheckBox1ActionPerformed
 
     private void jComboBox1ActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_jComboBox1ActionPerformed
-        if (materialFile != null) {
-            updateProperties = true;
-            materialFile.setMatDefName((String) jComboBox1.getSelectedItem());
-            String string = materialFile.getUpdatedContent();
-            jTextArea1.setText(string);
+        if (!sourceChanged && materialFile != null && jComboBox1.getSelectedItem() instanceof String def && !def.isBlank()) {
+            materialFile.setMatDefName(def);
+            watchDefinition();
+            applyWidgets();
+            updateProperties();
         }
     }//GEN-LAST:event_jComboBox1ActionPerformed
 
@@ -471,13 +506,66 @@ public final class MaterialEditorTopComponent extends CloneableTopComponent impl
         return ctx;
     }
 
+    private void watchDefinition() {
+        FileObject folder = manager.getAssetFolder();
+        String path = materialFile.getMatDefName();
+        FileObject next = folder == null || path == null ? null : folder.getFileObject(path);
+        if (java.util.Objects.equals(next, definition)) {
+            return;
+        }
+        if (definition != null) {
+            definition.removeFileChangeListener(definitionChanges);
+        }
+        definition = next;
+        if (definition != null) {
+            definition.addFileChangeListener(definitionChanges);
+        }
+    }
+
     @Override
     public void componentOpened() {
-        SceneExplorerTopComponent.getDefault().addMaterialChangeProvider(this);
+        closed = false;
+        SceneExplorerTopComponent.findInstance().addMaterialChangeProvider(this);
+    }
+
+    @Override
+    protected boolean closeLast() {
+        if (dataObject == null || !dataObject.isModified()) {
+            return true;
+        }
+        int choice = JOptionPane.showConfirmDialog(this, "Save changes to " + relativeMaterialFileName + "?",
+                "Unsaved material", JOptionPane.YES_NO_CANCEL_OPTION);
+        if (choice == JOptionPane.YES_OPTION) {
+            try {
+                saveCookie.save();
+                return true;
+            } catch (IOException ex) {
+                Exceptions.printStackTrace(ex);
+            }
+        } else if (choice == JOptionPane.NO_OPTION) {
+            if (savedMaterial != null) {
+                updateScene(savedMaterial);
+            }
+            dataObject.setModified(false);
+            return true;
+        }
+        return false;
     }
 
     @Override
     public void componentClosed() {
+        closed = true;
+        if (definition != null) {
+            definition.removeFileChangeListener(definitionChanges);
+            definition = null;
+        }
+        debounce.stop();
+        if (pending != null) {
+            pending.cancel();
+        }
+        if (dataObject instanceof AssetDataObject asset) {
+            asset.setSaveCookie(null);
+        }
         materialPreviewWidget1.cleanUp();
         for (int i = 0; i < texturePanel.getComponentCount(); i++) {
             Component c = texturePanel.getComponent(i);
@@ -487,7 +575,7 @@ public final class MaterialEditorTopComponent extends CloneableTopComponent impl
         }
 
         clearMaterialChangeListeners();
-        SceneExplorerTopComponent.getDefault().removeMaterialChangeProvider(this);
+        SceneExplorerTopComponent.findInstance().removeMaterialChangeProvider(this);
 
     }
 
@@ -547,53 +635,253 @@ public final class MaterialEditorTopComponent extends CloneableTopComponent impl
         materialListeners.addAll(listeners);
     }
 
-    private class DocumentChangeListener implements DocumentListener {
+    private record TextChange(Runnable action) implements DocumentListener {
+        @Override public void insertUpdate(DocumentEvent event) { action.run(); }
+        @Override public void removeUpdate(DocumentEvent event) { action.run(); }
+        @Override public void changedUpdate(DocumentEvent event) { action.run(); }
+    }
 
-        @Override
-        public void insertUpdate(DocumentEvent e) {
-            checkSave();
+    private void layoutEditor() {
+        editorPanel.setBorder(BorderFactory.createEmptyBorder(10, 12, 8, 12));
+        optionsPane.setPreferredSize(new Dimension(446, 355));
+        texturesAndColorsPane.setPreferredSize(new Dimension(454, 355));
+        jComboBox1.setPreferredSize(new Dimension(280, 25));
+        int labelWidth = Math.max(jLabel1.getPreferredSize().width, jLabel3.getPreferredSize().width) + 20;
+        for (var label : List.of(jPanel1, jPanel3)) {
+            Dimension size = new Dimension(labelWidth, label.getPreferredSize().height);
+            label.setMinimumSize(size);
+            label.setPreferredSize(size);
+            label.setMaximumSize(size);
         }
-
-        @Override
-        public void removeUpdate(DocumentEvent e) {
-            checkSave();
+        jToolBar2.setFloatable(false);
+        jToolBar3.setFloatable(false);
+        for (var pane : List.of(jScrollPane2, jScrollPane3, jScrollPane10)) {
+            pane.getVerticalScrollBar().setUnitIncrement(32);
+            pane.setViewportBorder(BorderFactory.createEmptyBorder(6, 8, 6, 8));
         }
-
-        @Override
-        public void changedUpdate(DocumentEvent e) {
-            checkSave();
-        }
-
-        public void updateLog(DocumentEvent e, String action) {
-        }
-
-        private void checkSave() {
-            if (saveImmediate) {
-                try {
-                    saveCookie.save();
-                } catch (IOException ex) {
-                    Exceptions.printStackTrace(ex);
-                }
-            } else {
-                dataObject.setModified(true);
+        java.awt.GridLayout grid = new java.awt.GridLayout(0, 2, 14, 6);
+        optionsPanel.setLayout(grid);
+        JPanel gridContainer = new JPanel(new BorderLayout()) {
+            @Override public Dimension getPreferredSize() {
+                Dimension size = super.getPreferredSize();
+                // Use the available width even when a long parameter label would
+                // otherwise push the second column's spinners off screen.
+                size.width = 0;
+                return size;
             }
-            if (updateProperties) {
-                updateProperties();
-                updateProperties = false;
+        };
+        gridContainer.add(optionsPanel, BorderLayout.NORTH);
+        jScrollPane2.setViewportView(gridContainer);
+        jScrollPane2.getViewport().addComponentListener(new java.awt.event.ComponentAdapter() {
+            @Override public void componentResized(java.awt.event.ComponentEvent event) {
+                int columns = event.getComponent().getWidth() >= 440 ? 2 : 1;
+                if (columns != grid.getColumns()) {
+                    grid.setColumns(columns);
+                    gridContainer.revalidate();
+                }
+            }
+        });
+
+        JPanel footer = new JPanel(new BorderLayout(12, 0));
+        footer.setBorder(BorderFactory.createEmptyBorder(4, 12, 8, 12));
+        JLabel label = new JLabel("Find parameter");
+        label.setLabelFor(search);
+        footer.add(label, BorderLayout.WEST);
+        search.putClientProperty("JTextField.showClearButton", true);
+        search.getDocument().addDocumentListener(new TextChange(this::filterParameters));
+        JPanel fields = new JPanel(new BorderLayout(18, 0));
+        fields.add(search, BorderLayout.WEST);
+        fields.add(status, BorderLayout.CENTER);
+        footer.add(fields, BorderLayout.CENTER);
+        setLayout(new BorderLayout());
+        add(jTabbedPane1, BorderLayout.CENTER);
+        add(footer, BorderLayout.SOUTH);
+
+        // Share the original preview and its vertical toolbar with the source tab.
+        JPanel source = new JPanel(new BorderLayout(12, 0));
+        source.setBorder(BorderFactory.createEmptyBorder(10, 12, 8, 12));
+        JPanel side = new JPanel(new BorderLayout());
+        source.add(side, BorderLayout.WEST);
+        jTabbedPane1.setComponentAt(1, source);
+        source.add(jScrollPane1, BorderLayout.CENTER);
+        jScrollPane1.setVisible(true);
+        jTextArea1.setFont(new java.awt.Font(java.awt.Font.MONOSPACED, java.awt.Font.PLAIN, 14));
+        jTextArea1.setTabSize(4);
+        JPanel slot = new JPanel(new BorderLayout());
+        ((GroupLayout) editorPanel.getLayout()).replace(materialPreviewWidget1, slot);
+        slot.add(materialPreviewWidget1, BorderLayout.CENTER);
+        jTabbedPane1.addChangeListener(event -> {
+            boolean editingSource = jTabbedPane1.getSelectedComponent() == source;
+            if (editingSource) {
+                side.add(materialPreviewWidget1, BorderLayout.NORTH);
+            } else {
+                slot.add(materialPreviewWidget1, BorderLayout.CENTER);
+                if (sourceChanged && dataObject != null) {
+                    preview();
+                }
+            }
+            search.setEnabled(!editingSource);
+            jTabbedPane1.revalidate();
+        });
+    }
+
+    private void filterParameters() {
+        String query = search.getText().strip().toLowerCase(Locale.ROOT);
+        // GridLayout reserves a cell for hidden children, so rebuild only that grid.
+        optionsPanel.removeAll();
+        for (Component option : options) {
+            if (matches(option, query)) {
+                optionsPanel.add(option);
+            }
+        }
+        for (JPanel panel : List.of(texturePanel, statesPanel)) {
+            for (Component row : panel.getComponents()) {
+                row.setVisible(matches(row, query));
+            }
+        }
+        editorPanel.revalidate();
+        editorPanel.repaint();
+    }
+
+    private static boolean matches(Component row, String query) {
+        MaterialProperty prop = ((MaterialPropertyWidget) row).getProperty();
+        return prop.getName().toLowerCase(Locale.ROOT).contains(query);
+    }
+
+    @Override public UndoRedo getUndoRedo() {
+        return history;
+    }
+
+    private void remember(String text) {
+        if (text.equals(previousText)) {
+            return;
+        }
+        String before = previousText;
+        previousText = text;
+        history.addEdit(new AbstractUndoableEdit() {
+            @Override public String getPresentationName() { return "Material change"; }
+            @Override public void undo() { super.undo(); restore(before); }
+            @Override public void redo() { super.redo(); restore(text); }
+        });
+    }
+
+    private void restore(String text) {
+        previousText = text;
+        replaceText(text);
+        sourceChanged = true;
+        preview();
+    }
+
+    private void replaceText(String text) {
+        internalEdit = true;
+        try {
+            jTextArea1.setText(text);
+        } finally {
+            internalEdit = false;
+        }
+        schedulePreview();
+    }
+
+    private void applyWidgets() {
+        if (sourceChanged) {
+            return;
+        }
+        String text = materialFile.getUpdatedContent(jTextArea1.getText());
+        if (!text.isBlank() && !text.equals(jTextArea1.getText())) {
+            replaceText(text);
+            remember(text);
+        }
+    }
+
+    private void schedulePreview() {
+        revision++;
+        boolean modified = !savedText.equals(jTextArea1.getText());
+        if (dataObject.isModified() != modified) {
+            dataObject.setModified(modified);
+        }
+        status.setText("Updating preview…");
+        debounce.restart();
+    }
+
+    private void updateScene(Material material) {
+        if (materialListeners.isEmpty()) {
+            return;
+        }
+        // Identical relative paths can belong to different open projects.
+        var request = com.jme3.gde.core.scene.SceneApplication.getApplication().getCurrentSceneRequest();
+        if (request != null && request.getManager() == manager) {
+            for (MaterialChangeListener listener : List.copyOf(materialListeners)) {
+                listener.setMaterial(material);
             }
         }
     }
 
-    private class SaveCookieImpl implements SaveCookie {
+    private void preview() {
+        debounce.stop();
+        final String text = jTextArea1.getText();
+        remember(text);
+        final long requested = ++revision;
+        if (pending != null) {
+            pending.cancel();
+        }
+        pending = LOADER.post(() -> {
+            try {
+                MaterialKey key = new MaterialKey(relativeMaterialFileName);
+                Material material = manager.loadAssetFromStream(key,
+                        new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8)));
+                EventQueue.invokeLater(() -> {
+                    if (closed || requested != revision) {
+                        return;
+                    }
+                    if (sourceChanged) {
+                        String previousDefinition = materialFile.getMatDefName();
+                        materialFile.read(text);
+                        watchDefinition();
+                        if (!java.util.Objects.equals(previousDefinition, materialFile.getMatDefName())) {
+                            setMatDefList(manager.getMatDefs(), materialFile.getMatDefName());
+                        }
+                        sourceChanged = false;
+                        updateProperties();
+                    }
+                    material.setKey(key);
+                    currentPreview = material;
+                    previewText = text;
+                    if (text.equals(savedText)) {
+                        savedMaterial = material;
+                    }
+                    materialPreviewWidget1.showMaterial(material);
+                    updateScene(material);
+                    if (saveImmediate && !savedText.equals(text)) {
+                        try {
+                            saveCookie.save();
+                        } catch (IOException ex) {
+                            status.setText("Save failed — " + ex.getMessage());
+                            return;
+                        }
+                    }
+                    status.setText("Live preview   /   " + relativeMaterialFileName
+                            + (savedText.equals(text) ? "   /   Saved" : "   /   Unsaved changes"));
+                });
+            } catch (RuntimeException ex) {
+                EventQueue.invokeLater(() -> {
+                    if (!closed && requested == revision) {
+                        Throwable problem = ex.getCause() == null ? ex : ex.getCause();
+                        status.setText("Preview paused — " + problem.getMessage());
+                    }
+                });
+            }
+        });
+    }
 
-        @Override
-        public void save() throws IOException {
+    private class SaveCookieImpl implements SaveCookie {
+        @Override public void save() throws IOException {
             String text = jTextArea1.getText();
             materialFile.setAsText(text);
+            manager.deleteFromCache(new MaterialKey(relativeMaterialFileName));
+            savedText = text;
+            savedMaterial = text.equals(previewText) ? currentPreview : null;
             dataObject.setModified(false);
-            if( ! text.trim().equals("")){
-                materialPreviewWidget1.showMaterial(manager, materialFileName);
-            }
+            status.setText("Saved   /   " + relativeMaterialFileName);
         }
     }
 
@@ -601,8 +889,11 @@ public final class MaterialEditorTopComponent extends CloneableTopComponent impl
         EditableMaterialFile prop = materialFile;
         materialFile = null;
         jComboBox1.removeAllItems();
-        jComboBox1.addItem("");
+
         Set<String> matDefList = new TreeSet<>(Arrays.asList(matDefs));
+        if (selected != null) {
+            matDefList.add(selected);
+        }
         for (String string : matDefList) {
             jComboBox1.addItem(string);
         }
@@ -611,14 +902,16 @@ public final class MaterialEditorTopComponent extends CloneableTopComponent impl
     }
 
     private void updateProperties() {
-        for (Component component : optionsPanel.getComponents()) {
+        for (Component component : options) {
             if (component instanceof MaterialPropertyWidget materialPropertyWidget) {
                 materialPropertyWidget.registerChangeListener(null);
+                materialPropertyWidget.cleanUp();
             }
         }
         for (Component component : texturePanel.getComponents()) {
             if (component instanceof MaterialPropertyWidget materialPropertyWidget) {
                 materialPropertyWidget.registerChangeListener(null);
+                materialPropertyWidget.cleanUp();
             }
         }
         optionsPanel.removeAll();
@@ -635,6 +928,9 @@ public final class MaterialEditorTopComponent extends CloneableTopComponent impl
         for (Entry<String, MaterialProperty> entry : sorted.entrySet()) {
             MaterialPropertyWidget widget = WidgetFactory.getWidget(entry.getValue(), manager);
             widget.registerChangeListener(this);
+            widget.setAlignmentX(LEFT_ALIGNMENT);
+            widget.setMaximumSize(new Dimension(Integer.MAX_VALUE,
+                    Math.max(widget.getPreferredSize().height, 36)));
             if ("Boolean".equals(entry.getValue().getType())) {
                 optionList.add(widget);
             } else if (entry.getValue().getType().contains("Texture")) {
@@ -649,20 +945,15 @@ public final class MaterialEditorTopComponent extends CloneableTopComponent impl
                 otherList.add(widget);
             }
         }
-        for (Component component : textureList) {
-            texturePanel.add(component);
-        }
-        for (Component component : optionList) {
-            optionsPanel.add(component);
-        }
-        for (Component component : colorList) {
-            texturePanel.add(component);
-        }
+        colorList.forEach(texturePanel::add);
+        textureList.forEach(texturePanel::add);
+        options.clear();
+        options.addAll(optionList);
         for (Component component : valueList) {
-            optionsPanel.add(component);
+            options.add(component);
         }
         for (Component component : otherList) {
-            optionsPanel.add(component);
+            options.add(component);
         }
         jScrollPane2.repaint();
         jScrollPane3.repaint();
@@ -672,37 +963,38 @@ public final class MaterialEditorTopComponent extends CloneableTopComponent impl
         jTextField1.setText(prop.getName());
         materialFile = prop;
         updateStates();
+        filterParameters();
     }
 
     private void updateStates() {
         for (Component component : statesPanel.getComponents()) {
             if (component instanceof MaterialPropertyWidget materialPropertyWidget) {
                 materialPropertyWidget.registerChangeListener(null);
+                materialPropertyWidget.cleanUp();
             }
         }
         statesPanel.removeAll();
         for (Entry<String, MaterialProperty> entry : materialFile.getStateMap().entrySet()) {
             MaterialPropertyWidget widget = WidgetFactory.getWidget(entry.getValue(), manager);
             widget.registerChangeListener(this);
+            widget.setAlignmentX(LEFT_ALIGNMENT);
+            widget.setMaximumSize(new Dimension(Integer.MAX_VALUE,
+                    Math.max(widget.getPreferredSize().height, 36)));
             statesPanel.add(widget);
         }
     }
 
     @Override
     public void propertyChanged(MaterialProperty property) {
-        String string = materialFile.getUpdatedContent();
-        jTextArea1.setText(string);
-        try {
-            MaterialKey key = new MaterialKey(manager.getRelativeAssetPath(materialFileName));
-            manager.deleteFromCache(key);
-            Material material = manager.loadAsset(key);
-            if (material != null) {
-                for (MaterialChangeListener listener : materialListeners) {
-                    listener.setMaterial(material);
-                }
-            }
-        } catch (Exception e) {
+        if (sourceChanged) {
+            status.setText("Finish correcting the material in Source before editing parameters.");
+            jTabbedPane1.setSelectedIndex(1);
+            return;
         }
-
+        String text = materialFile.updateProperty(jTextArea1.getText(), property);
+        if (!text.equals(jTextArea1.getText())) {
+            replaceText(text);
+            remember(text);
+        }
     }
 }

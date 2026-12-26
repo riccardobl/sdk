@@ -194,7 +194,6 @@ public class AssetDataObject extends MultiDataObject {
 
     public synchronized void setSaveCookie(SaveCookie cookie) {
         this.saveCookie = cookie;
-        getCookieSet().assign(SaveCookie.class, saveCookie);
         setModified(false);
     }
 
