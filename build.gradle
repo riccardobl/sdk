@@ -698,4 +698,27 @@ wrapper {
 //jar.dependsOn(buildSdk)
 //clean.dependsOn(cleanSdk)
 
+def smokeClasses = layout.buildDirectory.dir('editor-smoke')
+def smokeLibraries = configurations.corelibs.filter { !isSourceOrJavadoc(it.name) }
+
+tasks.register('compileEditorSmoke', JavaCompile) {
+    source fileTree('jme3-core-baselibs/src') { include '**/*.java' }
+    source 'tests/EditorGraphicsSmoke.java'
+    classpath = smokeLibraries
+    destinationDirectory.set(smokeClasses)
+    sourceCompatibility = '25'
+    targetCompatibility = '25'
+    options.encoding = 'UTF-8'
+}
+
+tasks.register('editorGraphicsSmoke', JavaExec) {
+    group = 'verification'
+    description = 'Render and resize a live jME editor viewport on the desktop'
+    dependsOn 'compileEditorSmoke'
+    classpath = files(smokeClasses, smokeLibraries)
+    mainClass.set('EditorGraphicsSmoke')
+    jvmArgs '--enable-native-access=ALL-UNNAMED'
+    timeout = java.time.Duration.ofMinutes(2)
+}
+
 apply from: 'gradle/initializer.gradle'
