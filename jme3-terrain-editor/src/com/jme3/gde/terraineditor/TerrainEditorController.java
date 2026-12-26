@@ -310,6 +310,86 @@ public class TerrainEditorController implements NodeListener {
         }
     }
 
+    TerrainLayers layers() {
+        var app = SceneApplication.getApplication();
+        if (app.isOgl()) {
+            var terrain = (Terrain) getTerrain(null);
+            return terrain == null ? TerrainLayers.UNSUPPORTED : TerrainLayers.of(terrain.getMaterial());
+        }
+        try {
+            return app.enqueue(this::layers).get();
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+        } catch (ExecutionException ex) {
+            Exceptions.printStackTrace(ex);
+        }
+        return TerrainLayers.UNSUPPORTED;
+    }
+
+    TerrainArrays.Snapshot arraySnapshot() {
+        var app = SceneApplication.getApplication();
+        if (app.isOgl()) {
+            var terrain = (Terrain) getTerrain(null);
+            return TerrainArrays.snapshot(terrain.getMaterial());
+        }
+        try {
+            return app.enqueue(this::arraySnapshot).get();
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+        } catch (ExecutionException ex) {
+            Exceptions.printStackTrace(ex);
+        }
+        return new TerrainArrays.Snapshot(java.util.List.of(), 0, 0, 0);
+    }
+
+    void changeArrayLayer(int slot, int column, Object value) {
+        var app = SceneApplication.getApplication();
+        app.enqueue(() -> {
+            if (layers() != TerrainLayers.ADVANCED || slot < 0 || slot >= MAX_DIFFUSE) {
+                return;
+            }
+            var material = ((Terrain) getTerrain(null)).getMaterial();
+            try {
+                if (column == 7) {
+                    material.setBoolean("UseTriPlanarMapping_" + slot, (Boolean) value);
+                } else {
+                    TerrainArrays.setSlice(material, slot, TerrainArrays.channel(column), (Integer) value);
+                }
+                setNeedsSave(true);
+            } catch (IllegalArgumentException ex) {
+                java.awt.EventQueue.invokeLater(() ->
+                        org.openide.awt.StatusDisplayer.getDefault().setStatusText(ex.getMessage()));
+            }
+        });
+    }
+
+    float surfaceValue(int slot, String property) {
+        var app = SceneApplication.getApplication();
+        if (app.isOgl()) {
+            var terrain = (Terrain) getTerrain(null);
+            var param = terrain.getMaterial().getParam(property + "_" + slot);
+            return param == null ? 0f : (Float) param.getValue();
+        }
+        try {
+            return app.enqueue(() -> surfaceValue(slot, property)).get();
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+        } catch (ExecutionException ex) {
+            Exceptions.printStackTrace(ex);
+        }
+        return 0f;
+    }
+
+    void setSurfaceValue(int slot, String property, float value) {
+        SceneApplication.getApplication().enqueue(() -> {
+            if (layers() == TerrainLayers.PBR || layers() == TerrainLayers.ADVANCED) {
+                var terrain = (Terrain) getTerrain(null);
+                terrain.getMaterial().setFloat(property + "_" + slot, value);
+                setNeedsSave(true);
+            }
+        });
+    }
+
     /**
      * Get the scale of the texture at the specified layer. Blocks on the OGL
      * thread
@@ -320,9 +400,9 @@ public class TerrainEditorController implements NodeListener {
             if (terrain == null) {
                 return 1f;
             }
-            MatParam matParam = terrain.getMaterial().getParam("DiffuseMap_" + layer + "_scale");
+            MatParam matParam = terrain.getMaterial().getParam(layers().scale(layer));
             if (matParam == null) {
-                return -1f;
+                return DEFAULT_TEXTURE_SCALE;
             }
             return (Float) matParam.getValue();
         } else {
@@ -347,7 +427,7 @@ public class TerrainEditorController implements NodeListener {
             if (terrain == null) {
                 return;
             }
-            terrain.getMaterial().setFloat("DiffuseMap_" + layer + "_scale", scale);
+            terrain.getMaterial().setFloat(layers().scale(layer), scale);
             setNeedsSave(true);
         } else {
             try {
@@ -367,15 +447,11 @@ public class TerrainEditorController implements NodeListener {
     public Texture getDiffuseTexture(final int layer) {
         if (SceneApplication.getApplication().isOgl()) {
             Terrain terrain = (Terrain) getTerrain(null);
-            if (terrain == null) {
+            if (terrain == null || layers() == TerrainLayers.UNSUPPORTED || layers() == TerrainLayers.ADVANCED) {
                 return null;
             }
             MatParam matParam;
-            if (layer == 0) {
-                matParam = terrain.getMaterial().getParam("DiffuseMap");
-            } else {
-                matParam = terrain.getMaterial().getParam("DiffuseMap_" + layer);
-            }
+            matParam = terrain.getMaterial().getParam(layers().color(layer));
 
             if (matParam == null || matParam.getValue() == null) {
                 return null;
@@ -448,11 +524,10 @@ public class TerrainEditorController implements NodeListener {
             if (terrain == null) {
                 return;
             }
-            if (layer == 0) {
-                terrain.getMaterial().setTexture("DiffuseMap", texture);
-            } else {
-                terrain.getMaterial().setTexture("DiffuseMap_" + layer, texture);
+            if (layers() == TerrainLayers.ADVANCED || layers() == TerrainLayers.UNSUPPORTED) {
+                return;
             }
+            terrain.getMaterial().setTexture(layers().color(layer), texture);
 
             setNeedsSave(true);
         } else {
@@ -475,6 +550,11 @@ public class TerrainEditorController implements NodeListener {
      */
     public void removeTextureLayer(final int layer) {
         if (SceneApplication.getApplication().isOgl()) {
+            if (layers() == TerrainLayers.ADVANCED) {
+                var material = ((Terrain) getTerrain(null)).getMaterial();
+                material.clearParam("MetallicRoughnessMap_" + layer);
+                material.clearParam("UseTriPlanarMapping_" + layer);
+            }
             doRemoveDiffuseTexture(layer);
             doRemoveNormalMap(layer);
             doClearAlphaMap(layer);
@@ -495,11 +575,7 @@ public class TerrainEditorController implements NodeListener {
         if (terrain == null) {
             return;
         }
-        if (layer == 0) {
-            terrain.getMaterial().clearParam("DiffuseMap");
-        } else {
-            terrain.getMaterial().clearParam("DiffuseMap_" + layer);
-        }
+        terrain.getMaterial().clearParam(layers().color(layer));
 
         setNeedsSave(true);
     }
@@ -509,11 +585,7 @@ public class TerrainEditorController implements NodeListener {
         if (terrain == null) {
             return;
         }
-        if (layer == 0) {
-            terrain.getMaterial().clearParam("NormalMap");
-        } else {
-            terrain.getMaterial().clearParam("NormalMap_" + layer);
-        }
+        terrain.getMaterial().clearParam(layers().normal(layer));
 
         setNeedsSave(true);
     }
@@ -572,15 +644,11 @@ public class TerrainEditorController implements NodeListener {
     public Texture getNormalMap(final int layer) {
         if (SceneApplication.getApplication().isOgl()) {
             Terrain terrain = (Terrain) getTerrain(null);
-            if (terrain == null) {
+            if (terrain == null || layers() == TerrainLayers.UNSUPPORTED || layers() == TerrainLayers.ADVANCED) {
                 return null;
             }
             MatParam matParam;
-            if (layer == 0) {
-                matParam = terrain.getMaterial().getParam("NormalMap");
-            } else {
-                matParam = terrain.getMaterial().getParam("NormalMap_" + layer);
-            }
+            matParam = terrain.getMaterial().getParam(layers().normal(layer));
 
             if (matParam == null || matParam.getValue() == null) {
                 return null;
@@ -629,26 +697,18 @@ public class TerrainEditorController implements NodeListener {
     public void setNormalMap(final int layer, final Texture texture) {
         if (SceneApplication.getApplication().isOgl()) {
             Terrain terrain = (Terrain) getTerrain(null);
-            if (terrain == null) {
+            if (terrain == null || layers() == TerrainLayers.ADVANCED || layers() == TerrainLayers.UNSUPPORTED) {
                 return;
             }
             if (texture == null) {
                 // remove the texture if it is null
-                if (layer == 0) {
-                    terrain.getMaterial().clearParam("NormalMap");
-                } else {
-                    terrain.getMaterial().clearParam("NormalMap_" + layer);
-                }
+                doRemoveNormalMap(layer);
                 return;
             }
 
             texture.setWrap(WrapMode.Repeat);
 
-            if (layer == 0) {
-                terrain.getMaterial().setTexture("NormalMap", texture);
-            } else {
-                terrain.getMaterial().setTexture("NormalMap_" + layer, texture);
-            }
+            terrain.getMaterial().setTexture(layers().normal(layer), texture);
 
             setNeedsSave(true);
         } else {
@@ -753,8 +813,11 @@ public class TerrainEditorController implements NodeListener {
      */
     public boolean hasTextureAt(final int i) {
         if (SceneApplication.getApplication().isOgl()) {
-            Texture tex = getDiffuseTexture(i);
-            return tex != null;
+            if (layers() == TerrainLayers.ADVANCED) {
+                var material = ((Terrain) getTerrain(null)).getMaterial();
+                return material.getParam(TerrainArrays.Channel.ALBEDO.key(i)) != null;
+            }
+            return getDiffuseTexture(i) != null;
         } else {
             try {
                 Boolean result
@@ -772,22 +835,23 @@ public class TerrainEditorController implements NodeListener {
      * textures are currently being used.
      */
     protected void enableTextureButtons() {
-        //SceneApplication.getApplication().enqueue(new Callable<Object>() {
-        //    public Object call() throws Exception {
-        final int numAvailable = MAX_TEXTURES - getNumUsedTextures();
-        final boolean add = getNumDiffuseTextures() < MAX_DIFFUSE && numAvailable > 0;
-        final boolean remove = getNumDiffuseTextures() > 1;
-
+        var app = SceneApplication.getApplication();
+        if (!app.isOgl()) {
+            app.enqueue(this::enableTextureButtons);
+            return;
+        }
+        var layout = layers();
+        boolean arrays = layout == TerrainLayers.ADVANCED;
+        int diffuse = getNumDiffuseTextures();
+        int remaining = arrays ? MAX_DIFFUSE - diffuse : MAX_TEXTURES - getNumUsedTextures();
+        boolean hasArray = !arrays || TerrainArrays.Channel.ALBEDO.count(((Terrain) getTerrain(null)).getMaterial()) > 0;
+        boolean add = layout != TerrainLayers.UNSUPPORTED && diffuse < MAX_DIFFUSE && remaining > 0 && hasArray;
         java.awt.EventQueue.invokeLater(() -> {
             topComponent.enableAddTextureButton(add);
-            topComponent.enableRemoveTextureButton(remove);
-            topComponent.updateTextureCountLabel(numAvailable);
-            topComponent.setAddNormalTextureEnabled(numAvailable > 0);
+            topComponent.enableRemoveTextureButton(diffuse > 1);
+            topComponent.updateTextureCountLabel(remaining);
+            topComponent.setAddNormalTextureEnabled(remaining > 0);
         });
-        //        return null;
-        //    }
-        //});
-
     }
 
     /**
@@ -802,9 +866,8 @@ public class TerrainEditorController implements NodeListener {
 
             int count = 0;
 
-            for (int i = 0; i < MAX_TEXTURES; i++) {
-                Texture tex = getDiffuseTexture(i);
-                if (tex != null) {
+            for (int i = 0; i < MAX_DIFFUSE; i++) {
+                if (hasTextureAt(i)) {
                     count++;
                 }
             }
@@ -833,7 +896,7 @@ public class TerrainEditorController implements NodeListener {
 
             int count = 0;
 
-            for (int i = 0; i < MAX_TEXTURES; i++) {
+            for (int i = 0; i < MAX_DIFFUSE; i++) {
                 Texture tex = getDiffuseTexture(i);
                 if (tex != null) {
                     count++;
@@ -899,15 +962,10 @@ public class TerrainEditorController implements NodeListener {
 
             float size = terrain.getTerrainSize();
 
-            if (enabled) {
-                for (int i = 0; i < getNumUsedTextures(); i++) {
-                    float scale = 1f / (size / getTextureScale(i));
-                    setTextureScale(i, scale);
-                }
-            } else {
-                for (int i = 0; i < getNumUsedTextures(); i++) {
-                    float scale = (size * getTextureScale(i));
-                    setTextureScale(i, scale);
+            for (int i = 0; i < MAX_DIFFUSE; i++) {
+                if (hasTextureAt(i)) {
+                    float scale = getTextureScale(i);
+                    setTextureScale(i, enabled ? scale / size : scale * size);
                 }
             }
 
@@ -931,6 +989,9 @@ public class TerrainEditorController implements NodeListener {
                 return;
             }
 
+            if (layers() != TerrainLayers.LIGHTING) {
+                return;
+            }
             terrain.getMaterial().setFloat("Shininess", shininess);
 
             setNeedsSave(true);

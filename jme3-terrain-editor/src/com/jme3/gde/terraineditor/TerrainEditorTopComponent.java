@@ -723,8 +723,12 @@ public final class TerrainEditorTopComponent extends TopComponent implements Sce
         if (editorController == null || editorController.getTerrain(null) == null) {
             return;
         }
-        int index = getTableModel().getRowCount(); // get the last row
-        addNewTextureLayer(index);
+        for (int i = 0; i < editorController.MAX_DIFFUSE; i++) {
+            if (!editorController.hasTextureAt(i)) {
+                addNewTextureLayer(i);
+                break;
+            }
+        }
         //  editorController.enableTextureButtons();
     }//GEN-LAST:event_addTextureButtonActionPerformed
 
@@ -1429,7 +1433,16 @@ public final class TerrainEditorTopComponent extends TopComponent implements Sce
     public void previewCreated(PreviewRequest request) {
     }
 
+    private void releaseTexturePreviews() {
+        buttons.clear();
+        if (texPreview != null) {
+            texPreview.cleanUp();
+            texPreview = null;
+        }
+    }
+
     private void cleanupControllers() {
+        releaseTexturePreviews();
         if (camController != null) {
             camController.disable();
             camController = null;
@@ -1454,12 +1467,14 @@ public final class TerrainEditorTopComponent extends TopComponent implements Sce
         if (toolController == null)
             return; // we are not initialized yet
         
-        clearTextureTable();
-
-        getTableModel().initModel();
+        var layout = editorController.layers();
+        configureLayers(layout);
+        shininessField.setEnabled(layout == TerrainLayers.LIGHTING);
+        triPlanarCheckBox.setEnabled(layout == TerrainLayers.LIGHTING || layout == TerrainLayers.PBR);
 
         if (textureTable.getRowCount() > 0) {
-            toolController.setSelectedTextureIndex(0); // select the first row by default
+            textureTable.setRowSelectionInterval(0, 0);
+            toolController.setSelectedTextureIndex(getTableModel().slot(0));
         } else {
             toolController.setSelectedTextureIndex(-1);
         }
@@ -1467,10 +1482,31 @@ public final class TerrainEditorTopComponent extends TopComponent implements Sce
         editorController.enableTextureButtons();
         triPlanarCheckBox.setSelected(editorController.isTriPlanarEnabled());
         //wardIsoCheckBox.setSelected(editorController.isWardIsoEnabled());
-        shininessField.setText(""+editorController.getShininess());
+        shininessField.setText(shininessField.isEnabled() ? Float.toString(editorController.getShininess()) : "");
+    }
+
+    void configureLayers(TerrainLayers layout) {
+        var model = getTableModel();
+        model.arrays = layout == TerrainLayers.ADVANCED ? editorController.arraySnapshot() : null;
+        model.setColumnIdentifiers(switch (layout) {
+            case ADVANCED -> new String[]{"Layer", "Albedo", "Normal", "Scale", "Roughness", "Metallic", "Packed", "Triplanar"};
+            case PBR -> new String[]{"Layer", "Albedo", "Normal", "Scale", "Roughness", "Metallic"};
+            default -> new String[]{"Layer", "Texture", "Normal", "Scale"};
+        });
+        clearTextureTable();
+        model.initModel();
     }
 
     protected void clearTextureTable() {
+        releaseTexturePreviews();
+        textureTable.setRowHeight(82);
+        textureTable.getColumnModel().getColumn(0).setPreferredWidth(48);
+        textureTable.getColumnModel().getColumn(1).setPreferredWidth(90);
+        textureTable.getColumnModel().getColumn(2).setPreferredWidth(90);
+        if (getTableModel().arrays != null) {
+            TerrainArrayColumns.install(textureTable, getTableModel().arrays);
+            return;
+        }
         TextureCellRendererEditor rendererTexturer = new TextureCellRendererEditor();
         textureTable.getColumnModel().getColumn(1).setCellRenderer(rendererTexturer); // diffuse
         textureTable.getColumnModel().getColumn(1).setCellEditor(rendererTexturer);
@@ -1507,7 +1543,6 @@ public final class TerrainEditorTopComponent extends TopComponent implements Sce
             return; // abort
         }
         getTableModel().removeTexture(selectedIndex);
-        editorController.removeTextureLayer(selectedIndex);
     }
 
     private TextureTableModel getTableModel() {
@@ -1522,7 +1557,11 @@ public final class TerrainEditorTopComponent extends TopComponent implements Sce
      * terrain material. Info such as textures and texture scales.
      */
     public class TextureTableModel extends DefaultTableModel {
-        //private Material terrainMaterial;
+        private TerrainArrays.Snapshot arrays;
+
+        @Override public Class<?> getColumnClass(int column) {
+            return column == 7 ? Boolean.class : Object.class;
+        }
 
         public TextureTableModel() {
             super(new String[]{"", "Texture", "Normal", "Scale"}, 0);
@@ -1535,88 +1574,128 @@ public final class TerrainEditorTopComponent extends TopComponent implements Sce
                 removeRow(0);
             }
 
-            // fill the table with the proper data
-            for (int i = 0; i < editorController.MAX_TEXTURES; i++) {
-                if (!editorController.hasTextureAt(i)) {
-                    continue;
+            if (arrays != null) {
+                for (var layer : arrays.rows()) {
+                    addRow(new Object[]{layer.slot(), layer.albedo(), layer.normal(), layer.scale(),
+                            layer.roughness(), layer.metallic(), layer.packed(), layer.triplanar()});
                 }
-
-                Float scale = editorController.getTextureScale(i);
-                if (scale == null) {
-                    scale = TerrainEditorController.DEFAULT_TEXTURE_SCALE;
-                }
-                addRow(new Object[]{"", i, i, scale});
+                return;
             }
+            for (int i = 0; i < editorController.MAX_DIFFUSE; i++) {
+                if (editorController.hasTextureAt(i)) {
+                    addLayer(i, editorController.getTextureScale(i));
+                }
+            }
+        }
+
+        private void addLayer(int slot, float scale) {
+            if (getColumnCount() == 6) {
+                addRow(new Object[]{slot, slot, slot, scale, editorController.surfaceValue(slot, "Roughness"),
+                        editorController.surfaceValue(slot, "Metallic")});
+            } else {
+                addRow(new Object[]{slot, slot, slot, scale});
+            }
+        }
+
+        int slot(int row) {
+            return row < 0 || row >= getRowCount() ? -1 : (Integer) getValueAt(row, 0);
+        }
+
+        @Override public boolean isCellEditable(int row, int column) {
+            if (arrays != null && column == 1) {
+                return arrays.albedos() > 0;
+            }
+            return column != 0;
         }
 
         protected void updateScales() {
-            for (int i = 0; i < editorController.getNumUsedTextures(); i++) {
-                float scale = editorController.getTextureScale(i);
-                setValueAt("" + scale, i, 3); // don't call this one's setValueAt, it will re-set the scales
+            for (int row = 0; row < getRowCount(); row++) {
+                super.setValueAt(editorController.getTextureScale(slot(row)), row, 3);
             }
         }
 
-        // it seems to keep the selection when we delete the row
-        @Override
-        public void setValueAt(Object aValue, int row, int column) {
-            if (row < 0 || row > getRowCount() - 1) {
+        @Override public void setValueAt(Object value, int row, int column) {
+            int layer = slot(row);
+            if (layer < 0 || value == null) {
                 return;
             }
-            super.setValueAt(aValue, row, column);
-
-            if (column == 3) {
-                setTextureScale(row, Float.parseFloat((String) aValue));
+            if (arrays != null && (column == 1 || column == 2 || column == 6 || column == 7)) {
+                if (column == 7) {
+                    editorController.changeArrayLayer(layer, column, value);
+                    super.setValueAt(value, row, column);
+                } else {
+                    int slice = ((TerrainArrays.Slice) value).index();
+                    if (((TerrainArrays.Slice) getValueAt(row, column)).index() == slice) {
+                        return;
+                    }
+                    editorController.changeArrayLayer(layer, column, slice);
+                    arrays = editorController.arraySnapshot();
+                    arrays.rows().stream().filter(entry -> entry.slot() == layer).findFirst().ifPresent(entry ->
+                            super.setValueAt(column == 1 ? entry.albedo() : column == 2 ? entry.normal() : entry.packed(),
+                                    row, column));
+                }
+                return;
+            }
+            if (column < 3) {
+                return;
+            }
+            try {
+                float number = TerrainLayers.parse(value, column == 3);
+                if (column == 3) {
+                    editorController.setTextureScale(layer, number);
+                } else {
+                    editorController.setSurfaceValue(layer, column == 4 ? "Roughness" : "Metallic", number);
+                }
+                super.setValueAt(number, row, column);
+            } catch (IllegalArgumentException ex) {
+                org.openide.awt.StatusDisplayer.getDefault().setStatusText(column == 3
+                        ? "Enter a positive texture scale." : "Enter a value between 0 and 1.");
+                fireTableCellUpdated(row, column);
             }
         }
 
-        protected void addNewTexture(int newIndex) {
+        protected void addNewTexture(int layer) {
+            if (arrays != null) {
+                if (arrays.albedos() > 0) {
+                    editorController.changeArrayLayer(layer, 1, Math.min(layer, arrays.albedos() - 1));
+                    arrays = editorController.arraySnapshot();
+                    initModel();
+                    editorController.enableTextureButtons();
+                }
+                return;
+            }
             float scale = TerrainEditorController.DEFAULT_TEXTURE_SCALE;
-
-            // add it to the table model
-            addRow(new Object[]{"", newIndex, null, scale}); // add to the table model
-
-            // and add it to the actual material
-            setTextureScale(newIndex, scale);
-            setTexture(newIndex, (String) null);
+            editorController.setTextureScale(layer, scale);
+            editorController.setDiffuseTexture(layer, (String) null);
+            addLayer(layer, scale);
             editorController.enableTextureButtons();
         }
 
-        protected void setTexture(final int index, final Texture texture) {
-            setValueAt(index, index, 1);
-            editorController.setDiffuseTexture(index, texture);
+        protected void setTexture(int row, Texture texture) {
+            editorController.setDiffuseTexture(slot(row), texture);
         }
 
-        protected void setTexture(final int index, final String texturePath) {
-            setValueAt(index, index, 1);
-            editorController.setDiffuseTexture(index, texturePath);
+        protected void setTexture(int row, String path) {
+            editorController.setDiffuseTexture(slot(row), path);
         }
 
-        protected void setNormal(final int index, final String texturePath) {
-            setValueAt(index, index, 2);
-            editorController.setNormalMap(index, texturePath);
+        protected void setNormal(int row, String path) {
+            editorController.setNormalMap(slot(row), path);
             editorController.enableTextureButtons();
         }
 
-        protected void setNormal(final int index, final Texture texture) {
-            setValueAt(index, index, 2);
-            editorController.setNormalMap(index, texture);
+        protected void setNormal(int row, Texture texture) {
+            editorController.setNormalMap(slot(row), texture);
             editorController.enableTextureButtons();
         }
 
-        protected void setTextureScale(int index, float scale) {
-            editorController.setTextureScale(index, scale);
-        }
-
-        protected void removeTexture(final int index) {
-            removeRow(index);
-            editorController.removeTextureLayer(index);
-            editorController.enableTextureButtons();
+        protected void removeTexture(int row) {
+            int layer = slot(row);
+            removeRow(row);
+            editorController.removeTextureLayer(layer);
         }
     }
 
-    /**
-     * signals to the tool controller when a different row is selected
-     */
     public class TableSelectionModel extends DefaultListSelectionModel {
 
         public TableSelectionModel() {
@@ -1627,7 +1706,7 @@ public final class TerrainEditorTopComponent extends TopComponent implements Sce
                 @Override
                 public void valueChanged(ListSelectionEvent e) {
                     if (toolController != null) {
-                        toolController.setSelectedTextureIndex(textureTable.getSelectedRow());
+                        toolController.setSelectedTextureIndex(getTableModel().slot(textureTable.getSelectedRow()));
                     }
                 }
             });
@@ -1691,8 +1770,9 @@ public final class TerrainEditorTopComponent extends TopComponent implements Sce
                     }
 
                     Texture tex = getTextureFromModel(index); // delegate to sub-class
-                    if (tex != null) {
+                    if (tex != null && tex.getKey() != null) {
                         String selected = tex.getKey().getName();
+                        lbl.setToolTipText(selected);
                         getTexturePreview().requestPreview(selected, "", 80, 80, lbl, null);
                     }
 
@@ -1710,7 +1790,7 @@ public final class TerrainEditorTopComponent extends TopComponent implements Sce
                         alreadyChoosing = true;
 
                         try {
-                            Texture selectedTex = getTextureFromModel(row); // delegates to sub class
+                            Texture selectedTex = getTextureFromModel(getTableModel().slot(row)); // delegates to sub class
                             if (selectedTex == null && !availableNormalTextures) // bail if we are at our texture limit
                             {
                                 return;
