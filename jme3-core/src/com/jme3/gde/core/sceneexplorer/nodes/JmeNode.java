@@ -38,6 +38,7 @@ import com.jme3.gde.core.sceneexplorer.nodes.actions.ControlsPopup;
 import com.jme3.gde.core.sceneexplorer.nodes.actions.NewControlPopup;
 import com.jme3.gde.core.sceneexplorer.nodes.actions.NewLightPopup;
 import com.jme3.gde.core.sceneexplorer.nodes.actions.NewSpatialPopup;
+import com.jme3.gde.core.sceneexplorer.nodes.actions.PhysicsJointAction;
 import com.jme3.gde.core.sceneexplorer.nodes.actions.ToolPopup;
 import com.jme3.scene.Node;
 import com.jme3.scene.Spatial;
@@ -164,6 +165,7 @@ public class JmeNode extends JmeSpatial {
             return new Action[]{
                         new NewSpatialPopup(this),
                         new NewControlPopup(this),
+                        PhysicsJointAction.INSTANCE,
                         new NewLightPopup(this),
                         Actions.alwaysEnabled(new AddUserDataAction(this), "Add User Data", "", false),
                         new ToolPopup(this),

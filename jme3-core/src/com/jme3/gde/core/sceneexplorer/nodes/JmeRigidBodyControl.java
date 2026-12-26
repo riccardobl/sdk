@@ -35,6 +35,7 @@ import com.jme3.bullet.collision.shapes.CollisionShape;
 import com.jme3.bullet.control.RigidBodyControl;
 import com.jme3.bullet.objects.PhysicsRigidBody;
 import com.jme3.gde.core.icons.IconList;
+import com.jme3.gde.core.sceneexplorer.nodes.actions.PhysicsJointAction;
 import com.jme3.gde.core.sceneexplorer.nodes.editor.GravityPropertyEditor;
 import com.jme3.math.Quaternion;
 import com.jme3.math.Vector3f;
@@ -66,6 +67,22 @@ public class JmeRigidBodyControl extends JmeControl {
         this.geom = spatial;
         control = spatial;
         setName("PhysicsControl");
+    }
+
+    @Override
+    public javax.swing.Action[] getActions(boolean context) {
+        var actions = super.getActions(context);
+        if (isReadOnly()) {
+            return actions;
+        }
+        var result = java.util.Arrays.copyOf(actions, actions.length + 1);
+        result[actions.length] = PhysicsJointAction.INSTANCE;
+        return result;
+    }
+
+    @Override
+    public boolean canDestroy() {
+        return super.canDestroy() && geom != null && geom.countJoints() == 0;
     }
 
     @Override

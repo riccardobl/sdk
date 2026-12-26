@@ -38,6 +38,7 @@ import com.jme3.gde.core.sceneexplorer.nodes.actions.AddUserDataAction;
 import com.jme3.gde.core.sceneexplorer.nodes.actions.ControlsPopup;
 import com.jme3.gde.core.sceneexplorer.nodes.actions.NewControlPopup;
 import com.jme3.gde.core.sceneexplorer.nodes.actions.NewLightPopup;
+import com.jme3.gde.core.sceneexplorer.nodes.actions.PhysicsJointAction;
 import com.jme3.gde.core.sceneexplorer.nodes.actions.ToolPopup;
 import com.jme3.light.LightList;
 import com.jme3.math.Quaternion;
@@ -165,6 +166,7 @@ public class JmeSpatial extends AbstractSceneExplorerNode {
         } else {
             return new Action[]{
                         new NewControlPopup(this),
+                        PhysicsJointAction.INSTANCE,
                         new NewLightPopup(this),
                         new ControlsPopup(this),
                         Actions.alwaysEnabled(new AddUserDataAction(this), "Add User Data", "", false),
