@@ -77,7 +77,8 @@ public class MavenApiVersionChecker implements MavenVersionChecker {
 
     static Metadata parse(String xml) {
         try {
-            var factory = DocumentBuilderFactory.newInstance();
+            // NetBeans can supply an XML provider that rejects the JDK access restrictions.
+            var factory = DocumentBuilderFactory.newDefaultInstance();
             factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
             factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
             factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");

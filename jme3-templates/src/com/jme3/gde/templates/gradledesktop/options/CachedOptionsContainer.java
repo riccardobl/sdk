@@ -125,7 +125,10 @@ public class CachedOptionsContainer {
             private volatile VersionInfo version;
 
             {
-                if (templateLibrary.getGroupId() != null && templateLibrary.getArtifactId() != null) {
+                // These two libraries use JitPack coordinates and have no Maven Central metadata.
+                boolean fromJitPack = templateLibrary == AdditionalLibrary.SHADERBLOW_EX
+                        || templateLibrary == NetworkingLibrary.MONKEYNETTY;
+                if (!fromJitPack && templateLibrary.getGroupId() != null && templateLibrary.getArtifactId() != null) {
                     if (LIBRARY_VERSION_FILTERS.containsKey(templateLibrary)) {
                         mavenVersionChecker.getAllVersions(templateLibrary.getGroupId(), templateLibrary.getArtifactId())
                                 .whenComplete((result, exception) -> {
