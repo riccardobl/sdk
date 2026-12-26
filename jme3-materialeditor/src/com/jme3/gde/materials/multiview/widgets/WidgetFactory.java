@@ -43,6 +43,12 @@ public class WidgetFactory {
             widget.setProperty(prop);
             return widget;
         }
+        else if ("Vector2".equals(prop.getType()) || "Vector3".equals(prop.getType())
+                || "Vector4".equals(prop.getType())) {
+            widget = new VectorPanel(Character.digit(prop.getType().charAt(6), 10));
+            widget.setProperty(prop);
+            return widget;
+        }
         else if("Color".equals(prop.getType())){
             widget=new ColorPanel();
             widget.setProperty(prop);

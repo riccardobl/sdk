@@ -12,7 +12,6 @@ package com.jme3.gde.materials.multiview.widgets;
 
 import com.jme3.math.FastMath;
 import java.awt.Color;
-import javax.swing.JFrame;
 
 /**
  *
@@ -23,6 +22,26 @@ public class ColorPanel extends MaterialPropertyWidget {
     /** Creates new form NumberPanel */
     public ColorPanel() {
         initComponents();
+        removeAll();
+        setLayout(new java.awt.BorderLayout(12, 0));
+        setBorder(javax.swing.BorderFactory.createEmptyBorder(5, 0, 5, 0));
+        add(jLabel1, java.awt.BorderLayout.WEST);
+        var values = new javax.swing.JPanel(new java.awt.GridLayout(1, 4, 5, 0));
+        int index = 0;
+        for (var field : java.util.List.of(rLabel, gLabel, bLabel, aLabel)) {
+            String channel = Character.toString("RGBA".charAt(index++));
+            var pair = new javax.swing.JPanel(new java.awt.BorderLayout(5, 0));
+            pair.add(new javax.swing.JLabel(channel), java.awt.BorderLayout.WEST);
+            pair.add(field, java.awt.BorderLayout.CENTER);
+            field.setMargin(new java.awt.Insets(1, 3, 1, 3));
+            field.setToolTipText("Linear " + channel);
+            values.add(pair);
+        }
+        add(values, java.awt.BorderLayout.CENTER);
+        colorPreview.setPreferredSize(new java.awt.Dimension(48, 26));
+        colorPreview.setToolTipText("Choose sRGB color");
+        add(colorPreview, java.awt.BorderLayout.EAST);
+        setPreferredSize(new java.awt.Dimension(405, 40));
     }
 
     /** This method is called from within the constructor to
@@ -271,15 +290,18 @@ public class ColorPanel extends MaterialPropertyWidget {
     }//GEN-LAST:event_textChanged
 
     private void colorPreviewMouseClicked(java.awt.event.MouseEvent evt) {//GEN-FIRST:event_colorPreviewMouseClicked
-        ColorRGBADialog dialog = new ColorRGBADialog(new JFrame(), true);
-        dialog.setLocationRelativeTo(null);
+        ColorRGBADialog dialog = new ColorRGBADialog(javax.swing.JOptionPane.getFrameForComponent(this), true);
+        dialog.setLocationRelativeTo(this);
         dialog.setColor(getColor(rLabel.getText(), gLabel.getText(), bLabel.getText(), aLabel.getText()));
         dialog.setVisible(true);
         if (dialog.getColorAsText() != null) {
             colorPreview.setBackground(dialog.getColor());
             float[] f = new float[4];
-            dialog.getColor().getRGBComponents(f);            
-            dialog.getColor().getAlpha();
+            dialog.getColor().getRGBComponents(f);
+            var linear = new com.jme3.math.ColorRGBA().setAsSrgb(f[0], f[1], f[2], f[3]);
+            f[0] = linear.r;
+            f[1] = linear.g;
+            f[2] = linear.b;
             rLabel.setText(f[0] + "");
             gLabel.setText(f[1] + "");
             bLabel.setText(f[2] + "");
@@ -308,7 +330,7 @@ public class ColorPanel extends MaterialPropertyWidget {
             public void run() {
                 jLabel1.setText(property.getName());
                 jLabel1.setToolTipText(property.getName());                
-                String[] s = property.getValue().split(" ");
+                String[] s = property.getValue().strip().split("\\s+");
                 if (s.length == 4) {
                     try {
                         colorPreview.setBackground(getColor(s[0], s[1], s[2], s[3]));
@@ -340,7 +362,8 @@ public class ColorPanel extends MaterialPropertyWidget {
             float fg = FastMath.clamp(Float.parseFloat(g), 0, 1);
             float fb = FastMath.clamp(Float.parseFloat(b), 0, 1);
             float fa = FastMath.clamp(Float.parseFloat(a), 0, 1);
-            return new Color(fr, fg, fb, fa);
+            var srgb = new com.jme3.math.ColorRGBA(fr, fg, fb, fa).getAsSrgb();
+            return new Color(srgb.r, srgb.g, srgb.b, fa);
         } catch (NumberFormatException e) {
             return null;
         }

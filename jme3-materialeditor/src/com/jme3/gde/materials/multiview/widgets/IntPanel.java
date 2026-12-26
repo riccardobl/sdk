@@ -21,6 +21,10 @@ public class IntPanel extends MaterialPropertyWidget {
     /** Creates new form NumberPanel */
     public IntPanel() {
         initComponents();
+        jToolBar1.setFloatable(false);
+        jLabel1.setMinimumSize(new java.awt.Dimension(10, jLabel1.getPreferredSize().height));
+        int width = jSpinner1.getFontMetrics(jSpinner1.getFont()).stringWidth("-0.000") + 32;
+        jSpinner1.setMinimumSize(new java.awt.Dimension(width, jSpinner1.getPreferredSize().height));
     }
 
     /** This method is called from within the constructor to
