@@ -16,7 +16,7 @@
     <target name="branding" depends="-create-netbeans-config, -set-base-version, -zip-templates, suite.branding"/>
 
     <!--updates the help sets-->
-    <target name="update-help-sets" description="Loads the wiki pages from the web and converts them to JavaHelp html for manual.">
+    <target name="update-help-sets" description="Rebuilds the JavaHelp map from the bundled documentation">
         <ant antfile="build.xml" target="update-help-sets" inheritall="false" inheritrefs="false" dir="jme3-documentation/"/>
     </target>
 
