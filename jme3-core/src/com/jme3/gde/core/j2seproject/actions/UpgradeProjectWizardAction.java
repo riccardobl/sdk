@@ -44,7 +44,7 @@ import org.openide.util.NbBundle;
     @ActionReference(path = "Menu/File", position = 1415),
     @ActionReference(path = "Projects/org-netbeans-modules-java-j2seproject/Actions", position = 200)
 })
-@NbBundle.Messages("CTL_UpgradeProjectWizardAction=Upgrade Project")
+@NbBundle.Messages("CTL_UpgradeProjectWizardAction=Migrate Legacy jME Ant Project")
 
 public final class UpgradeProjectWizardAction implements ActionListener {
     private final Project context;
@@ -64,8 +64,10 @@ public final class UpgradeProjectWizardAction implements ActionListener {
                                                 "${libs.jme3-jogg.classpath}",
                                                 "${libs.jme3-terrain.classpath}",
                                                 "${libs.jme3-lwjgl3.classpath}",
-                                                "${libs.jme3-bullet.classpath}",
-                                                "${libs.jme3-bullet-native.classpath}",
+                                                "${libs.jme3-jbullet.classpath}",
+                                                "${libs.jme3-awt-dialogs.classpath}",
+                                                "${libs.jme3-plugins-json.classpath}",
+                                                "${libs.jme3-plugins-json-gson.classpath}",
                                                 "${libs.jme3-niftygui.classpath}"});
     }};
     
@@ -73,30 +75,28 @@ public final class UpgradeProjectWizardAction implements ActionListener {
         this.context = context;
         
         if (context instanceof J2SEProject) {
-             String assetsFolderName = getProperties(context).getProperty("assets.folder.name");
-             if (assetsFolderName == null)
-                 assetsFolderName = "assets";
-             
-                if (context.getProjectDirectory().getFileObject(assetsFolderName) != null) {
-                    isValidProject = true;// Valid JMP Project
-                }
+            EditableProperties properties = getProperties(context);
+            if (properties != null) {
+                String folder = properties.getProperty("assets.folder.name");
+                isValidProject = context.getProjectDirectory().getFileObject(folder == null ? "assets" : folder) != null;
+            }
         }
     }
 
     @Override
     public void actionPerformed(ActionEvent e) {
         if (context == null) {
-            DialogDisplayer.getDefault().notifyLater(new NotifyDescriptor.Message("There is no project selected. Can't upgrade", NotifyDescriptor.Message.ERROR_MESSAGE));
+            DialogDisplayer.getDefault().notifyLater(new NotifyDescriptor.Message("Select a jME Ant project first.", NotifyDescriptor.Message.ERROR_MESSAGE));
             return;
         }
         
         if (!isValidProject) {
-            DialogDisplayer.getDefault().notifyLater(new NotifyDescriptor.Message("The Project you selected isn't valid.\nMost likely it's no real JME Project but rather a usual Java Project.", NotifyDescriptor.Message.ERROR_MESSAGE));
+            DialogDisplayer.getDefault().notifyLater(new NotifyDescriptor.Message("Select a jME Ant project with an assets folder and readable project properties.", NotifyDescriptor.Message.ERROR_MESSAGE));
             return;
         }
         
         if (isJME31(context)) {
-            DialogDisplayer.getDefault().notifyLater(new NotifyDescriptor.Message("Your Project is already 3.1 compliant. There is no need to upgrade it :)", NotifyDescriptor.Message.INFORMATION_MESSAGE));
+            DialogDisplayer.getDefault().notifyLater(new NotifyDescriptor.Message("This Ant project already uses separate jME libraries.\nThis wizard migrates the old 3.0 project format. It does not update the engine version.", NotifyDescriptor.Message.INFORMATION_MESSAGE));
             return;
         }
         
@@ -120,7 +120,7 @@ public final class UpgradeProjectWizardAction implements ActionListener {
         WizardDescriptor wiz = new WizardDescriptor(new WizardDescriptor.ArrayIterator<WizardDescriptor>(panels));
         // {0} will be replaced by WizardDesriptor.Panel.getComponent().getName()
         wiz.setTitleFormat(new MessageFormat("{0}"));
-        wiz.setTitle("Upgrade jMonkeyPlatform Project");
+        wiz.setTitle("Migrate a legacy Ant project");
         if (DialogDisplayer.getDefault().notify(wiz) == WizardDescriptor.FINISH_OPTION) {
             // do something
         }
@@ -164,6 +164,9 @@ public final class UpgradeProjectWizardAction implements ActionListener {
     public static boolean isJME31(Project project)
     {
         EditableProperties properties = getProperties(project);
+        if (properties == null) {
+            return false;
+        }
         
         String jmeVersion = properties.getProperty("jme.project.version");
         if ("3.1".equals(jmeVersion))
@@ -191,6 +194,9 @@ public final class UpgradeProjectWizardAction implements ActionListener {
     public static boolean isJME30(Project project)
     {
         EditableProperties properties = getProperties(project);
+        if (properties == null) {
+            return false;
+        }
         String jmeVersion = properties.getProperty("jme.project.version");
         String javacClasspath = properties.getProperty("javac.classpath");
         

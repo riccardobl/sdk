@@ -3,8 +3,8 @@ package com.jme3.gde.core.j2seproject.actions;
 import com.jme3.gde.core.j2seproject.ProjectExtensionManager;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.util.Arrays;
-import java.util.LinkedList;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.logging.Level;
 import javax.swing.SwingUtilities;
 import javax.swing.event.ChangeListener;
@@ -113,42 +113,21 @@ public class UpgradeProjectWizardPanel2 implements WizardDescriptor.ValidatingPa
                 } else {
                     edProps.setProperty("jme.project.version", "3.1");
                     setProgress(40);
-                    LinkedList<String> newClasspath = new LinkedList<String>(); /* We need this list so we can pass each new library as seperate String */
-                    /* Only then the EditableProperties will correctly split them along the lines. */
-                    boolean foundIt = false;
-                    
-                    for (String key : UpgradeProjectWizardAction.libraries.keySet()) { /* For each to-be-replaced-Library */
-                        for (String cP : edProps.getProperty("javac.classpath").split(":")) { /* For each classpath entry */
-                            if (cP.contains(key)) { /* This entry is our to-be-replaced */
-                                foundIt = true;
-                                newClasspath.addAll(Arrays.asList(UpgradeProjectWizardAction.libraries.get(key)));
-                                appendLog("Found pattern \"" + key + "\"!");
-                            }
-                        }
-                        if (!foundIt) {
-                            appendLog("Missing(!) pattern \"" + key + "\". Did you edit the file manually?");
-                        }
-                        foundIt = false;
+                    String oldClasspath = edProps.getProperty("javac.classpath");
+                    if (oldClasspath == null || oldClasspath.isBlank()) {
+                        appendLog("Cannot migrate a missing Java classpath. No changes were written.");
+                        return;
                     }
-                    
-                    setProgress(60);
-                    
-                    for (String cP : edProps.getProperty("javac.classpath").split(":")) {
-                        if (!UpgradeProjectWizardAction.libraries.containsKey(cP)) {
-                            appendLog("Found unknown classpath entry \"" + cP + "\". Passing through.");
-                            newClasspath.add(cP);
+                    var entries = new LinkedHashSet<String>();
+                    for (String entry : oldClasspath.split(":")) {
+                        var replacement = UpgradeProjectWizardAction.libraries.get(entry);
+                        if (replacement == null) {
+                            entries.add(entry);
+                        } else {
+                            entries.addAll(List.of(replacement));
                         }
                     }
-                    
-                    for (int i = 0; i < newClasspath.size(); i++) { /* add ":"'s, which are needed for netbeans/ant */
-                        if (i != newClasspath.size() - 1) {
-                            String s = newClasspath.get(i);
-                            s += ":";
-                            newClasspath.set(i, s);
-                        }
-                    }
-                    
-                    edProps.setProperty("javac.classpath", newClasspath.toArray(String[]::new));
+                    edProps.setProperty("javac.classpath", String.join(":", entries));
                     setProgress(60);
                     
                     if (edProps.getProperty("launch4j.exe.enabled") != null) {
@@ -219,11 +198,9 @@ public class UpgradeProjectWizardPanel2 implements WizardDescriptor.ValidatingPa
                 }
                 
                 setProgress(100);
-                if (flatUpgrade)
-                    appendLog("Chapeau! We are done :)\nNote: You can always re-run this Wizard, if you feel the need to Upgrade to 3.1");
-                else
-                    appendLog("\n\nChapeau! We are done :)\nNow that your project is 3.1 compatible, feel free to remove the NiftyGUI,\nBullet-Native, Terrain, etc. libraries to your liking, if you don't need them.\nThey were always automatically included in 3.0");
-                
+                appendLog(flatUpgrade
+                        ? "Kept the 3.0 project format. Run the wizard again to split the libraries."
+                        : "Migrated the Ant project format. Review the project libraries and run Clean and Build.");
             } catch (Exception e) {
                 appendLog("Error when trying to write project.properties. Exception: " + e.getMessage());
             } finally {
