@@ -20,7 +20,7 @@ jobs:
   NBMDeployment:
     needs: [BuildSDK]
     runs-on: ubuntu-latest
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && github.repository == 'jMonkeyEngine/sdk'
 
     steps:
     - uses: actions/checkout@v6
