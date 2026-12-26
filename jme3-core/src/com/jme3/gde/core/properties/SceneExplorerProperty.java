@@ -106,6 +106,9 @@ public class SceneExplorerProperty<T> extends PropertySupport.Reflection<T> {
         }
         if (valueType == Vector3f.class) {
             setPropertyEditorClass(Vector3fPropertyEditor.class);
+        } else if (valueType == com.jme3.bullet.collision.shapes.CollisionShape.class
+                && instance instanceof com.jme3.bullet.control.RigidBodyControl && setter != null) {
+            setPropertyEditorClass(CollisionShapeEditor.class);
         } else if (valueType == Quaternion.class) {
             setPropertyEditorClass(QuaternionPropertyEditor.class);
         } else if (valueType == Matrix3f.class) {

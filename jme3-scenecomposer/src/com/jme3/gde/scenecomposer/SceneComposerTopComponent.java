@@ -859,7 +859,9 @@ public final class SceneComposerTopComponent extends TopComponent implements
             if (jCheckBox1.isSelected()) {
                 try {
                     editorController.createDynamicPhysicsMeshForSelectedSpatial(Float.parseFloat(jTextField1.getText()));
-                } catch (Exception e) {
+                } catch (NumberFormatException e) {
+                    displayInfo("Enter a positive mass for the dynamic body.");
+                    jTextField1.requestFocusInWindow();
                 }
             } else {
                 editorController.createPhysicsMeshForSelectedSpatial();

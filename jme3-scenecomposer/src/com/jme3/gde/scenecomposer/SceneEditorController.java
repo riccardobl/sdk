@@ -6,9 +6,6 @@ package com.jme3.gde.scenecomposer;
 
 import com.jme3.asset.AssetManager;
 import com.jme3.asset.ModelKey;
-import com.jme3.bullet.collision.shapes.CapsuleCollisionShape;
-import com.jme3.bullet.control.CharacterControl;
-import com.jme3.bullet.control.RigidBodyControl;
 import com.jme3.gde.core.assets.ProjectAssetManager;
 import com.jme3.gde.core.assets.SpatialAssetDataObject;
 import com.jme3.gde.core.scene.SceneApplication;
@@ -26,7 +23,6 @@ import com.jme3.scene.Geometry;
 import com.jme3.scene.Node;
 import com.jme3.scene.Spatial;
 import com.jme3.scene.VertexBuffer.Type;
-import com.jme3.scene.control.Control;
 import com.jme3.util.TangentBinormalGenerator;
 import com.jme3.util.mikktspace.MikktspaceTangentGenerator;
 import java.beans.PropertyChangeEvent;
@@ -359,161 +355,61 @@ public class SceneEditorController implements NodeListener {
     }
 
     public void createPhysicsMeshForSelectedSpatial() {
-        if (selectedSpat == null) {
-            return;
-        }
-        try {
-            final Spatial node = selectedSpat;
-            setNeedsSave(true);
-            if (node != null) {
-                SceneApplication.getApplication().enqueue(new Callable() {
-
-                    public Object call() throws Exception {
-                        doCreatePhysicsMesh(node);
-                        return null;
-
-                    }
-                }).get();
-            }
-        } catch (InterruptedException ex) {
-            Exceptions.printStackTrace(ex);
-        } catch (ExecutionException ex) {
-            Exceptions.printStackTrace(ex);
-        }
+        editPhysics(this::doCreatePhysicsMesh);
     }
 
     public void doCreatePhysicsMesh(Spatial selected) {
-        RigidBodyControl control = selected.getControl(RigidBodyControl.class);
-        if (control != null) {
-            selected.removeControl(control);
-        }
-        Node parent = selected.getParent();
-        selected.removeFromParent();
-        control = new RigidBodyControl(0);
-        selected.addControl(new RigidBodyControl(0));
-        if (parent != null) {
-            parent.attachChild(selected);
-        }
-        refreshSelected();
-        addControlUndo(parent, control, jmeRootNode);
+        applyPhysics(PhysicsControlEdit.body(selected, 0, this::physicsChanged));
     }
 
-    public void createDynamicPhysicsMeshForSelectedSpatial(final float weight) {
-        if (selectedSpat == null) {
-            return;
-        }
-        try {
-            final Spatial node = selectedSpat;
-            setNeedsSave(true);
-            if (node != null) {
-                SceneApplication.getApplication().enqueue(new Callable() {
-
-                    public Object call() throws Exception {
-                        doCreateDynamicPhysicsMesh(node, weight);
-                        return null;
-
-                    }
-                }).get();
-            }
-        } catch (InterruptedException ex) {
-            Exceptions.printStackTrace(ex);
-        } catch (ExecutionException ex) {
-            Exceptions.printStackTrace(ex);
-        }
+    public void createDynamicPhysicsMeshForSelectedSpatial(float weight) {
+        editPhysics(target -> doCreateDynamicPhysicsMesh(target, weight));
     }
 
     public void doCreateDynamicPhysicsMesh(Spatial selected, float weight) {
-        RigidBodyControl control = selected.getControl(RigidBodyControl.class);
-        if (control != null) {
-            selected.removeControl(control);
+        if (!Float.isFinite(weight) || weight <= 0) {
+            throw new IllegalArgumentException("Dynamic bodies require a finite, positive mass.");
         }
-        Node parent = selected.getParent();
-        selected.removeFromParent();
-        control = new RigidBodyControl(weight);
-        selected.addControl(control);
-        if (parent != null) {
-            parent.attachChild(selected);
-        }
-        refreshSelected();
-        addControlUndo(parent, control, jmeRootNode);
+        applyPhysics(PhysicsControlEdit.body(selected, weight, this::physicsChanged));
     }
 
-    public void createCharacterControlForSelectedSpatial(final boolean auto, final float radius, final float height) {
-        if (selectedSpat == null) {
-            return;
-        }
-        try {
-            final Spatial node = selectedSpat;
-            setNeedsSave(true);
-            if (node != null) {
-                SceneApplication.getApplication().enqueue(new Callable() {
-
-                    public Object call() throws Exception {
-                        doCreateCharacterControl(node, auto, radius, height);
-                        return null;
-
-                    }
-                }).get();
-            }
-        } catch (InterruptedException ex) {
-            Exceptions.printStackTrace(ex);
-        } catch (ExecutionException ex) {
-            Exceptions.printStackTrace(ex);
-        }
+    public void createCharacterControlForSelectedSpatial(boolean auto, float radius, float height) {
+        editPhysics(target -> doCreateCharacterControl(target, auto, radius, height));
     }
 
     public void doCreateCharacterControl(Spatial selected, boolean auto, float radius, float height) {
-        CharacterControl control = selected.getControl(CharacterControl.class);
-        if (control != null) {
-            selected.removeControl(control);
-        }
-        Node parent = selected.getParent();
-        selected.removeFromParent();
-        if (!auto) {
-            control = new CharacterControl(new CapsuleCollisionShape(radius, height), 0.03f);
-        } else {
-            //TODO: auto-creation by bounding volume
-            control = new CharacterControl(new CapsuleCollisionShape(radius, height), 0.03f);
-        }
-        selected.addControl(control);
-        if (parent != null) {
-            parent.attachChild(selected);
-        }
-        refreshSelected();
-        addControlUndo(parent, control, jmeRootNode);
+        applyPhysics(PhysicsControlEdit.character(selected, radius, height, this::physicsChanged));
     }
 
-    private void addControlUndo(final Node undoParent, final Control undoControl, final AbstractSceneExplorerNode parentNode) {
-        if (undoParent != null && undoControl != null) {
-            Lookup.getDefault().lookup(SceneUndoRedoManager.class).addEdit(this, new AbstractUndoableSceneEdit() {
-
-                @Override
-                public void sceneUndo() throws CannotUndoException {
-                    //undo stuff here
-                    undoParent.removeControl(undoControl);
-                }
-
-                @Override
-                public void sceneRedo() throws CannotRedoException {
-                    //redo stuff here
-                    undoParent.addControl(undoControl);
-                }
-
-                @Override
-                public void awtRedo() {
-                    if (parentNode != null) {
-                        parentNode.refresh(true);
-                    }
-                }
-
-                @Override
-                public void awtUndo() {
-                    if (parentNode != null) {
-                        parentNode.refresh(true);
-                    }
-                }
-            });
+    private void editPhysics(java.util.function.Consumer<Spatial> edit) {
+        Spatial target = selectedSpat;
+        if (target == null || (selectedExplorerNode != null && selectedExplorerNode.isReadOnly())) {
+            displayInfo("Select an editable spatial in Scene Explorer.");
+            return;
         }
+        SceneApplication.getApplication().enqueue(() -> {
+            try {
+                edit.accept(target);
+            } catch (RuntimeException | LinkageError failure) {
+                displayInfo("Cannot create collision shape. " + failure.getMessage());
+            }
+        });
+    }
+
+    private void applyPhysics(PhysicsControlEdit edit) {
+        edit.sceneRedo();
+        java.awt.EventQueue.invokeLater(() -> {
+            physicsChanged();
+            var manager = Lookup.getDefault().lookup(SceneUndoRedoManager.class);
+            if (manager != null) {
+                manager.addEdit(this, edit);
+            }
+        });
+    }
+
+    private void physicsChanged() {
+        setNeedsSave(true);
+        refreshSelected();
     }
 
     public void addModel(final SpatialAssetDataObject file, final Vector3f location) {
