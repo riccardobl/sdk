@@ -45,6 +45,7 @@ import com.jme3.math.Vector3f;
 import com.jme3.renderer.queue.RenderQueue;
 import com.jme3.renderer.queue.RenderQueue.ShadowMode;
 import com.jme3.scene.Spatial;
+import com.jme3.scene.Geometry;
 import com.jme3.scene.Spatial.CullHint;
 import java.awt.datatransfer.DataFlavor;
 import java.awt.datatransfer.Transferable;
@@ -97,6 +98,30 @@ public class JmeSpatial extends AbstractSceneExplorerNode {
         getLookupContents().add(spatial);
         getLookupContents().add(this);
         super.setName(spatial.getName());
+    }
+
+    @Override
+    public String getHtmlDisplayName() {
+        if (spatial == null) {
+            return null;
+        }
+        Spatial group = spatial instanceof Geometry ? spatial.getParent() : spatial;
+        boolean instances;
+        if (group instanceof com.jme3.sdk.SceneGroup editable) {
+            instances = editable.isInstanced();
+        } else if (group instanceof com.jme3.scene.instancing.InstancedNode) {
+            instances = true;
+        } else if (group instanceof com.jme3.scene.BatchNode) {
+            instances = false;
+        } else {
+            return null;
+        }
+        var background = javax.swing.UIManager.getColor("Tree.background");
+        boolean dark = background != null && background.getRed() + background.getGreen() + background.getBlue() < 384;
+        String color = instances ? (dark ? "#5CD5ED" : "#006C87") : (dark ? "#FFC76A" : "#904B00");
+        String label = instances ? "INST" : "BATCH";
+        String name = getDisplayName().replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+        return name + "  <font color='" + color + "'><b>[" + label + "]</b></font>";
     }
 
     public JmeSpatial getChild(Spatial spat) {

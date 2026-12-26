@@ -34,6 +34,7 @@ package com.jme3.gde.core.sceneexplorer.nodes;
 import com.jme3.gde.core.icons.IconList;
 import com.jme3.gde.core.properties.LodLevelProperty;
 import com.jme3.gde.core.scene.SceneApplication;
+import com.jme3.gde.core.sceneexplorer.nodes.actions.GroupGeometryAction;
 import com.jme3.gde.core.sceneexplorer.MaterialChangeListener;
 import com.jme3.gde.core.sceneexplorer.SceneExplorerTopComponent;
 import com.jme3.material.Material;
@@ -75,6 +76,20 @@ public class JmeGeometry extends JmeSpatial implements MaterialChangeListener {
             }
         });
 
+    }
+
+    @Override
+    public javax.swing.Action[] getActions(boolean context) {
+        var actions = super.getActions(context);
+        if (isReadOnly() || !canCut()) {
+            return actions;
+        }
+        var result = new javax.swing.Action[actions.length + 4];
+        result[0] = GroupGeometryAction.MATCHING;
+        result[1] = GroupGeometryAction.INSTANCES;
+        result[2] = GroupGeometryAction.BATCH;
+        System.arraycopy(actions, 0, result, 4, actions.length);
+        return result;
     }
 
     @Override

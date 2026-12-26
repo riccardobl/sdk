@@ -82,7 +82,7 @@ import org.openide.util.lookup.Lookups;
  * @author normenhansen
  */
 @SuppressWarnings({"unchecked", "rawtypes"})
-public class ProjectAssetManager extends DesktopAssetManager {
+public class ProjectAssetManager extends DesktopAssetManager implements com.jme3.sdk.SceneGroup.Editor {
 
     private static final Logger logger = Logger.getLogger(ProjectAssetManager.class.getName());
     private final Mutex mutex = new Mutex();
@@ -97,6 +97,7 @@ public class ProjectAssetManager extends DesktopAssetManager {
 
     public ProjectAssetManager(Project prj, String folderName) {
         super(true);
+        addClassLoader(com.jme3.sdk.SceneGroup.class.getClassLoader());
         this.project = prj;
         for (AssetManagerConfigurator di : Lookup.getDefault().lookupAll(AssetManagerConfigurator.class)) {
             di.prepareManager(this);
@@ -115,6 +116,7 @@ public class ProjectAssetManager extends DesktopAssetManager {
      */
     public ProjectAssetManager(FileObject path) {
         super(true);
+        addClassLoader(com.jme3.sdk.SceneGroup.class.getClassLoader());
         if (path == null) {
             this.project = new DummyProject(this);
         } else {

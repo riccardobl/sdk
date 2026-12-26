@@ -43,6 +43,7 @@ import com.jme3.material.Material;
 import com.jme3.math.Vector3f;
 import com.jme3.scene.Node;
 import com.jme3.scene.Spatial;
+import com.jme3.sdk.SceneGroup;
 import java.awt.event.ActionEvent;
 import java.util.concurrent.Callable;
 import javax.swing.AbstractAction;
@@ -76,8 +77,10 @@ public class NewSpatialPopup extends AbstractAction implements Presenter.Popup {
 
     @Override
     public JMenuItem getPopupPresenter() {
-        JMenu result = new JMenu("Add Spatial..");
-        result.add(new JMenuItem(new AddNodeAction()));
+        JMenu result = new JMenu("Add Spatial");
+        result.add(new JMenuItem(new AddNodeAction("Node", null)));
+        result.add(new JMenuItem(new AddNodeAction("Instanced Node", true)));
+        result.add(new JMenuItem(new AddNodeAction("Batch Node", false)));
         result.add(new JMenuItem(new AddEmitterAction()));
         result.add(new JMenuItem(new AddAudioNodeAction()));
         for (NewSpatialAction di : Lookup.getDefault().lookupAll(NewSpatialAction.class)) {
@@ -95,24 +98,36 @@ public class NewSpatialPopup extends AbstractAction implements Presenter.Popup {
 
     private class AddNodeAction extends AbstractAction {
 
-        public AddNodeAction() {
-            putValue(NAME, "Node");
+        private final Boolean instanced;
+
+        AddNodeAction(String label, Boolean instanced) {
+            super(label, com.jme3.gde.core.icons.IconList.node);
+            this.instanced = instanced;
+            if (instanced != null) {
+                putValue(SHORT_DESCRIPTION, instanced
+                        ? "Instance repeated meshes with shared materials when the game loads this scene"
+                        : "Batch compatible static geometry by material when the game loads this scene");
+            }
         }
 
-        public void actionPerformed(ActionEvent e) {
-            SceneApplication.getApplication().enqueue(new Callable<Void>() {
-
-                public Void call() throws Exception {
-                    Node newItem = new Node("Node");
-                    node.attachChild(newItem);
-                    addSpatialUndo(node, newItem);
-                    setModified();
-                    return null;
+        @Override public void actionPerformed(ActionEvent event) {
+            if (instanced != null && !SceneGroupSupport.ensureInstalled(dataObject)) {
+                return;
+            }
+            String base = getValue(NAME).toString().replace(" ", "");
+            SceneApplication.getApplication().enqueue(() -> {
+                String name = base;
+                for (int i = 2; node.getChild(name) != null; i++) {
+                    name = base + i;
                 }
+                Node newItem = instanced == null ? new Node(name) : new SceneGroup(name, instanced);
+                node.attachChild(newItem);
+                addSpatialUndo(node, newItem);
+                setModified();
             });
         }
     }
-  
+
     private class AddEmitterAction extends AbstractAction {
 
         public AddEmitterAction() {

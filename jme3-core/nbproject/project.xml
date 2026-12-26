@@ -427,6 +427,7 @@
                 </test-type>
             </test-dependencies>
             <public-packages>
+                <package>com.jme3.sdk</package>
                 <package>com.jme3.gde.core</package>
                 <package>com.jme3.gde.core.appstates</package>
                 <package>com.jme3.gde.core.assets</package>
